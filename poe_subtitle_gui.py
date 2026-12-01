@@ -6,6 +6,7 @@ import json
 import math
 import os
 import queue
+import random
 import re
 import subprocess
 import sys
@@ -46,6 +47,13 @@ try:                                          # 像素繪製的魔力球（需�
         poe_orb = None
 except Exception:
     poe_orb = None
+
+try:                                          # 石刻按鈕、標題列（需要 numpy）
+    import poe_art
+    if not poe_art.available():
+        poe_art = None
+except Exception:
+    poe_art = None
 
 import updater  # noqa: E402
 
@@ -348,6 +356,15 @@ class App(_Root):
         self.cv.scale("fresh", 0, 0, self.s, self.s)
         self.cv.dtag("fresh", "fresh")
 
+    def photo(self, key, make):
+        """像素素材轉成 PhotoImage 並快取（tk 需要保留參照，否則圖片會消失）。"""
+        ph = self.__dict__.setdefault("_photos", {})
+        if key not in ph:
+            if len(ph) > 160:
+                ph.clear()
+            ph[key] = tk.PhotoImage(master=self, data=make())
+        return ph[key]
+
     def tw(self, s, font="n"):
         return self.f[font].measure(s) / self.s
 
@@ -374,8 +391,19 @@ class App(_Root):
         self.rect(x0, y0, x1, y1, tags=tags, fill=PANEL, outline=EDGE)
         self.rect(x0 + 3, y0 + 3, x1 - 3, y1 - 3, tags=tags, outline=EDGE_IN)
         if title:
-            self.rect(x0 + 4, y0 + 4, x1 - 4, y0 + 34, tags=tags, fill=HEAD, outline="")
-            self.line(x0 + 4, y0 + 34, x1 - 4, y0 + 34, tags=tags, fill=EDGE)
+            done = False
+            if poe_art:
+                try:
+                    w, h, sc = int(round((x1 - x0 - 8) * self.s)), int(round(31 * self.s)), self.s
+                    img = self.photo(("hdr", w, h, round(sc, 2)), lambda: poe_art.header(w, h, sc))
+                    t = tags if isinstance(tags, (tuple, list)) else (tags,)
+                    self.cv.create_image((x0 + 4) * self.s, (y0 + 4) * self.s, image=img, anchor="nw", tags=t)
+                    done = True
+                except Exception:
+                    pass
+            if not done:
+                self.rect(x0 + 4, y0 + 4, x1 - 4, y0 + 34, tags=tags, fill=HEAD, outline="")
+                self.line(x0 + 4, y0 + 34, x1 - 4, y0 + 34, tags=tags, fill=EDGE)
             cx, w = (x0 + x1) / 2, self.tw(title, "h")
             self.text(cx, y0 + 19, title, tags=tags, font="h", fill=color)
             for sgn in (-1, 1):
@@ -395,8 +423,23 @@ class App(_Root):
         fill, hfill, edge, hedge, fg = pal
         if not enabled:
             fill, hfill, edge, hedge, fg = "#15120f", "#15120f", "#2c251b", "#2c251b", FAINT
-        self.rect(x0, y0, x1, y1, tags=("ui", tag, tag + "_r"), fill=fill, outline=edge, width=1)
-        if kind == "primary":
+        imgs = None
+        if poe_art and kind != "ghost":
+            try:
+                w, h, sc = int(round((x1 - x0) * self.s)), int(round((y1 - y0) * self.s)), self.s
+                st_ = "normal" if enabled else "disabled"
+                imgs = [self.photo(("btn", w, h, kind, k, round(sc, 2)), lambda k=k: poe_art.button(w, h, kind, k, sc))
+                        for k in (st_, "hover" if enabled else st_)]
+                self.cv.create_image(x0 * self.s, y0 * self.s, image=imgs[0], anchor="nw", tags=("ui", tag, tag + "_img"))
+            except Exception:
+                imgs = None
+        if imgs:
+            if kind in ("primary", "danger"):
+                for x in (x0, x1):
+                    self.diamond(x, (y0 + y1) / 2, 6, fill=GOLD if enabled else FAINT, tags=("ui", tag))
+        else:
+            self.rect(x0, y0, x1, y1, tags=("ui", tag, tag + "_r"), fill=fill, outline=edge, width=1)
+        if kind == "primary" and not imgs:
             self.rect(x0 + 3, y0 + 3, x1 - 3, y1 - 3, tags=("ui", tag), outline="#2c0f09" if enabled else "#1c1712")
             self.line(x0 + 4, y0 + 4, x1 - 4, y0 + 4, tags=("ui", tag), fill="#8a3a22" if enabled else "#1c1712")
             for x in (x0, x1):
@@ -406,12 +449,16 @@ class App(_Root):
 
         def enter(e):
             if enabled:
+                if imgs:
+                    cv.itemconfigure(tag + "_img", image=imgs[1])
                 cv.itemconfigure(tag + "_r", fill=hfill, outline=hedge)
                 cv.configure(cursor="hand2")
             if hint:
                 self.show_tip(e, *hint)
 
         def leave(e):
+            if imgs:
+                cv.itemconfigure(tag + "_img", image=imgs[0])
             cv.itemconfigure(tag + "_r", fill=fill, outline=edge)
             cv.configure(cursor="")
             self.hide_tip()
@@ -731,6 +778,7 @@ class App(_Root):
     def _draw_progress(self, x0, y0, x1, y1, compact=False):
         st = self.st
         self.panel(x0, y0, x1, y1, "③ 進度")
+        self._prog_box = (x0, y0, x1, y1)
         cx = (x0 + x1) / 2
         r = 56 if compact else max(50, min(84, (x1 - x0) / 2 - 40, (y1 - y0 - 300) / 2))
         ro = r / poe_orb.GLASS if poe_orb else r + 9      # 含外框的半徑
@@ -1019,10 +1067,43 @@ class App(_Root):
             pass
         self.after(9000, self._next_tip)
 
+    def _embers(self):
+        """辨識中：魔力球周圍緩緩升起的火星。"""
+        cv = self.cv
+        cv.delete("ember")
+        box = getattr(self, "_prog_box", None)
+        geo = getattr(self, "_orb_geo", None)
+        E = self.__dict__.setdefault("_ember_list", [])
+        if not (self.st["busy"] and box and geo):
+            E.clear()
+            return
+        x0, y0, x1, y1 = box
+        cx, cy, r = geo
+        rnd = random.random
+        if len(E) < 26 and rnd() < 0.55:
+            E.append([cx + (rnd() - 0.5) * r * 3.0, cy + r * (0.9 + rnd() * 0.6), 0.4 + rnd() * 0.9,
+                      (rnd() - 0.5) * 0.3, 1.0, 1.2 + rnd() * 1.8])
+        cols = ["#ffd27a", "#ffa040", "#e0632a", "#a8401c", "#6a2a12"]
+        for p in E:
+            p[1] -= p[2]
+            p[0] += p[3] + math.sin(self.phase * 0.7 + p[5] * 3) * 0.25
+            p[4] -= 0.012 + 0.006 * p[2]
+        E[:] = [p for p in E if p[4] > 0 and p[1] > y0 + 40 and x0 + 6 < p[0] < x1 - 6]
+        for p in E:
+            rr = p[5] * (0.5 + 0.5 * p[4])
+            col = cols[min(len(cols) - 1, int((1 - p[4]) * len(cols)))]
+            self.oval(p[0] - rr, p[1] - rr, p[0] + rr, p[1] + rr, tags=("ui", "ember"), fill=col, outline="")
+        self.commit()
+        try:
+            cv.tag_lower("ember", "orb")
+        except Exception:
+            pass
+
     def _animate(self):
         if self.st["busy"] or self.st["result"] or self.st["error"]:
             self.phase += 0.18
             self._draw_orb()
+            self._embers()
             self.commit()
             self.cv.tag_raise("tip")
         self.after(70 if self.st["busy"] else 140, self._animate)

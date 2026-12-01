@@ -28,7 +28,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-VERSION = "0.1.37"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
+VERSION = "0.1.38"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
 
 CJK = r"一-鿿"
 CJK_RE = re.compile(f"[{CJK}]")
@@ -654,7 +654,21 @@ def fmt_mmss(t):
     return f"{t // 60:02}:{t % 60:02}"
 
 
-def write_srt(cues, path):
+def snap_gaps(cues, gap=0.2):
+    """字幕之間的空隙小於 gap 秒（或重疊）時，讓上一句直接接到下一句前 1 毫秒，時間軸貼合不閃爍。
+    例：00:11:45,660 → 下一句 00:11:45,680，上一句結尾改成 00:11:45,679。"""
+    if gap <= 0:
+        return cues
+    g = int(round(gap * 1000))
+    for a, b in zip(cues, cues[1:]):
+        ae, bs = int(round(a["end"] * 1000)), int(round(b["start"] * 1000))
+        if bs - ae < g and bs - 1 > int(round(a["start"] * 1000)):
+            a["end"] = (bs - 1) / 1000.0
+    return cues
+
+
+def write_srt(cues, path, snap=0.2):
+    cues = snap_gaps(cues, snap)
     with open(path, "w", encoding="utf-8", newline="\r\n") as f:
         for i, c in enumerate(cues, 1):
             f.write(f"{i}\n{fmt_srt(c['start'])} --> {fmt_srt(c['end'])}\n{c['text']}\n\n")
@@ -997,6 +1011,8 @@ def main(argv=None):
     ap.add_argument("--max-dur", type=float, default=6.5, help="單句字幕秒數上限")
     ap.add_argument("--gap", type=float, default=0.3, help="超過幾秒停頓就切句")
     ap.add_argument('--version', action='version', version='字幕工具 v' + VERSION)
+    ap.add_argument("--snap-gap", type=float, default=0.2,
+                    help="兩句字幕間隔小於這個秒數就讓時間軸貼合（預設 0.2；0＝不處理）")
     ap.add_argument("--offset", type=float, default=0.2, help="字幕整體延後秒數（預設 0.2；字幕偏早就調大、偏晚就調小或負數）")
     ap.add_argument("--cjk-width", type=int, default=16, help="含中文的句子每行字數上限（預設 16；依使用者親手字幕：平均約 10 字、九成在 15 字內）")
     ap.add_argument("--lines", type=int, default=1, choices=[1, 2], help="每句字幕行數（預設 1，與剪映相同）")
@@ -1045,7 +1061,7 @@ def main(argv=None):
         cues, dnotes = dedupe_cues(cues, args.max_width if args.lines > 1 else 1000)
         issues = check_cues(cues, max(args.max_width, args.cjk_width) * args.lines, args.max_dur) + dnotes + notes
 
-    write_srt(cues, out / f"{stem} 字幕.srt")
+    write_srt(cues, out / f"{stem} 字幕.srt", args.snap_gap)
     write_review(out / f"{stem} 字幕.review.txt", auto_log, flags, issues, stem)
     print(f"完成：{len(cues)} 句字幕，自動替換 {len(auto_log)} 處，待確認 {len(flags) + len(issues)} 項。")
     print(f"輸出資料夾：{out.resolve()}")
