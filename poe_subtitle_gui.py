@@ -248,7 +248,9 @@ class App(_Root):
                        "go": (UI, 14, "bold"), "log": (UI, 10)}
         self.f = {}
         for k, spec in self._fbase.items():
-            fam, size, w, sl = (spec + ("normal", "roman"))[:4]
+            fam, size = spec[0], spec[1]
+            w = spec[2] if len(spec) > 2 else "normal"
+            sl = spec[3] if len(spec) > 3 else "roman"          # Tk 只接受 roman／italic
             self.f[k] = tkfont.Font(self, family=fam, size=max(7, round(size * self.z)), weight=w, slant=sl)
 
     ZOOMS = [(1.0, "標準"), (1.15, "大"), (1.3, "特大"), (1.45, "超大")]
@@ -1432,5 +1434,28 @@ class App(_Root):
         self.destroy()
 
 
+def _crash_report(exc_text):
+    """pythonw 沒有黑視窗，開不起來時把錯誤寫成檔案並跳出提示，方便回報。"""
+    try:
+        (BASE / "錯誤紀錄.txt").write_text(f"v{VERSION}\n{exc_text}", encoding="utf-8")
+    except Exception:
+        pass
+    try:
+        from tkinter import messagebox
+        r = tk.Tk()
+        r.withdraw()
+        messagebox.showerror("字幕工坊開不起來",
+                             "啟動時發生錯誤，詳細內容已存到資料夾裡的「錯誤紀錄.txt」。\n"
+                             "可以先雙擊「手動更新.bat」更新到最新版；還是不行請把錯誤紀錄回報給作者。\n\n"
+                             + exc_text.strip().splitlines()[-1])
+        r.destroy()
+    except Exception:
+        pass
+
+
 if __name__ == "__main__":
-    App().mainloop()
+    try:
+        App().mainloop()
+    except Exception:
+        import traceback
+        _crash_report(traceback.format_exc())
