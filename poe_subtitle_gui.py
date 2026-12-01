@@ -40,6 +40,13 @@ try:
 except Exception:
     poe_assets = None
 
+try:                                          # 像素繪製的魔力球（需要 numpy）
+    import poe_orb
+    if not poe_orb.available():
+        poe_orb = None
+except Exception:
+    poe_orb = None
+
 import updater  # noqa: E402
 
 
@@ -135,7 +142,7 @@ def open_path(p):
 
 class Settings(dict):
     DEFAULTS = {"game": "poe", "model": "large-v3", "lang": "auto", "offset": 0.2, "cjk_width": 16,
-                "vocab": "", "auto_update": True, "skip_version": "", "geometry": ""}
+                "vocab": "", "auto_update": True, "skip_version": "", "geometry": "", "ui_zoom": 1.15}
 
     def __init__(self):
         super().__init__(self.DEFAULTS)
@@ -147,6 +154,10 @@ class Settings(dict):
             if self.get("cjk_width") == 15:
                 self["cjk_width"] = 16
             self["settings_version"] = 1
+        if self.get("settings_version", 0) < 2:      # v0.1.37：介面預設放大 15%，舊的視窗大小作廢
+            self["ui_zoom"] = 1.15
+            self["geometry"] = ""
+            self["settings_version"] = 2
 
     def save(self):
         try:
@@ -161,8 +172,10 @@ class App(_Root):
         super().__init__()
         self.title(f"流亡黯道 字幕工坊  v{VERSION}")
         self.configure(bg=BG)
-        self.s = max(1.0, self.winfo_fpixels("1i") / 96.0)   # 介面縮放（125%、150% 螢幕）
+        self.dpi = max(1.0, self.winfo_fpixels("1i") / 96.0)   # 系統縮放（125%、150% 螢幕）
         self.cfg = Settings()
+        self.z = self._fit_zoom(self._zoom_value(self.cfg.get("ui_zoom", 1.15)))  # 使用者選的字體大小
+        self.s = self.dpi * self.z
         self.q = queue.Queue()
         self.proc = None
         self.tip_i = 0
@@ -221,11 +234,57 @@ class App(_Root):
 
     # ───────────── 基礎 ─────────────
     def _fonts(self):
-        F = lambda fam, size, w="normal", sl="roman": tkfont.Font(self, family=fam, size=size, weight=w, slant=sl)  # noqa
-        self.f = {"title": F(UI, 20, "bold"), "sub": F(SERIF, 10, "normal", "italic"), "h": F(UI, 11, "bold"),
-                  "b": F(UI, 10, "bold"), "n": F(UI, 10), "s": F(UI, 9), "xs": F(UI, 8),
-                  "big": F(UI, 13, "bold"), "item": F(UI, 12, "bold"), "pct": F(SERIF, 24, "bold"),
-                  "go": F(UI, 14, "bold"), "log": F(UI, 10)}
+        self._fbase = {"title": (UI, 20, "bold"), "sub": (SERIF, 10, "normal", "italic"), "h": (UI, 11, "bold"),
+                       "b": (UI, 10, "bold"), "n": (UI, 10), "s": (UI, 9), "xs": (UI, 8),
+                       "big": (UI, 13, "bold"), "item": (UI, 12, "bold"), "pct": (SERIF, 24, "bold"),
+                       "go": (UI, 14, "bold"), "log": (UI, 10)}
+        self.f = {}
+        for k, spec in self._fbase.items():
+            fam, size, w, sl = (spec + ("normal", "roman"))[:4]
+            self.f[k] = tkfont.Font(self, family=fam, size=max(7, round(size * self.z)), weight=w, slant=sl)
+
+    ZOOMS = [(1.0, "標準"), (1.15, "大"), (1.3, "特大"), (1.45, "超大")]
+
+    @classmethod
+    def _zoom_value(cls, z):
+        try:
+            z = float(z)
+        except Exception:
+            z = 1.15
+        return min((v for v, _ in cls.ZOOMS), key=lambda v: abs(v - z))
+
+    def _zooms_ok(self):
+        # 螢幕太矮（筆電＋125%／150% 縮放）時不提供太大的字，免得版面塞不下
+        zmax = self.winfo_screenheight() * 0.9 / (self.dpi * 640)
+        return [v for v, _ in self.ZOOMS if v <= zmax + 1e-6] or [1.0]
+
+    def _fit_zoom(self, z):
+        ok = self._zooms_ok()
+        return z if z in ok else ok[-1]
+
+    def cycle_zoom(self, *_):
+        vals = self._zooms_ok()
+        if len(vals) == 1:
+            self.say("（你的螢幕高度只放得下標準字體；可以把 Windows 的「縮放」調小，或接大螢幕）\n", "warn")
+            return
+        nz = vals[(vals.index(self.z) + 1) % len(vals)] if self.z in vals else vals[0]
+        old = self.s
+        self.z, self.s = nz, self.dpi * nz
+        for k, spec in self._fbase.items():
+            self.f[k].configure(size=max(7, round(spec[1] * self.z)))
+        self.img["HEADICON"] = self.img.get("ICON128" if self.s >= 1.75 else "ICON64")
+        self.cfg["ui_zoom"] = nz
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        try:                                       # 視窗跟著放大縮小，但不超出螢幕
+            w = min(int(self.winfo_width() * self.s / old), int(sw * 0.94))
+            h = min(int(self.winfo_height() * self.s / old), int(sh * 0.9))
+            x, y = max(0, min(self.winfo_x(), sw - w)), max(0, min(self.winfo_y(), sh - h - 40))
+            self.geometry(f"{w}x{h}+{x}+{y}")
+        except Exception:
+            pass
+        self.minsize(min(int(900 * self.s), int(sw * 0.9)), min(int(620 * self.s), int(sh * 0.85)))
+        self.cfg.save()
+        self._on_resize()
 
     def _icons(self):
         self.img = {}
@@ -311,7 +370,7 @@ class App(_Root):
         self.line(cx + 10, y, x1, y, fill=color, tags=tags)
         self.diamond(cx, y, 4, fill=color, outline=color, tags=tags)
 
-    def panel(self, x0, y0, x1, y1, title=None, color=GOLD, tags="ui"):
+    def panel(self, x0, y0, x1, y1, title=None, color=GOLD, tags="ui", deco=70):
         self.rect(x0, y0, x1, y1, tags=tags, fill=PANEL, outline=EDGE)
         self.rect(x0 + 3, y0 + 3, x1 - 3, y1 - 3, tags=tags, outline=EDGE_IN)
         if title:
@@ -321,7 +380,7 @@ class App(_Root):
             self.text(cx, y0 + 19, title, tags=tags, font="h", fill=color)
             for sgn in (-1, 1):
                 a = cx + sgn * (w / 2 + 12)
-                b = cx + sgn * (w / 2 + 70)
+                b = cx + sgn * (w / 2 + max(14, deco))
                 self.line(a, y0 + 19, b, y0 + 19, tags=tags, fill=GOLD_DIM)
                 self.diamond(a, y0 + 19, 3, fill=color, outline=color, tags=tags)
         for x, y in ((x0, y0), (x1, y0), (x0, y1), (x1, y1)):
@@ -474,9 +533,10 @@ class App(_Root):
         else:
             self._draw_progress(rx0, top, rx1, bottom)
             lgx0, lgy0, lgx1, lgy1 = lx0, bottom + 16, rx1, H - 34
-        self.panel(lgx0, lgy0, lgx1, lgy1, "進度紀錄")
+        room = (lgx1 - lgx0) / 2 - self.tw("進度紀錄", "h") / 2 - self.tw("複製全部　清除", "s") - 40
+        self.panel(lgx0, lgy0, lgx1, lgy1, "進度紀錄", deco=min(70, room))
         self.link("clearlog", lgx1 - 14, lgy0 + 19, "清除", lambda e: self.log.delete("1.0", "end"), anchor="e")
-        self.link("copylog", lgx1 - 52, lgy0 + 19, "複製全部", self.copy_log, anchor="e")
+        self.link("copylog", lgx1 - 24 - self.tw("清除", "s"), lgy0 + 19, "複製全部", self.copy_log, anchor="e")
         cv.coords(self.log_win, (lgx0 + 12) * self.s, (lgy0 + 42) * self.s)
         cv.itemconfigure(self.log_win, width=max(10, (lgx1 - lgx0 - 24) * self.s),
                          height=max(10, (lgy1 - lgy0 - 52) * self.s))
@@ -673,10 +733,11 @@ class App(_Root):
         self.panel(x0, y0, x1, y1, "③ 進度")
         cx = (x0 + x1) / 2
         r = 56 if compact else max(50, min(84, (x1 - x0) / 2 - 40, (y1 - y0 - 300) / 2))
-        cy = y0 + 50 + r + 6
+        ro = r / poe_orb.GLASS if poe_orb else r + 9      # 含外框的半徑
+        cy = y0 + 42 + ro
         self._orb_geo = (cx, cy, r)
         self._draw_orb()
-        y = cy + r + 32
+        y = cy + ro + 22
         tw = x1 - x0 - 30
         if st["error"]:
             self.text(cx, y, "發生錯誤", font="big", fill=RED)
@@ -746,7 +807,16 @@ class App(_Root):
             pal, frac = ("#14246b", "#2d52c8", "#8fb0ff"), st["frac"]
         else:
             pal, frac = ("#14246b", "#2d52c8", "#8fb0ff"), 0.0
-        self._orb(cx, cy, r, frac, pal, ("ui", "orb"))
+        if poe_orb:
+            name = "life" if st["error"] else "gold" if st["result"] else "mana"
+            try:
+                D = int(round(2 * r / poe_orb.GLASS * self.s))
+                self._orb_img = tk.PhotoImage(master=self, data=poe_orb.orb_b64(D, frac, name, self.phase))
+                self.cv.create_image(cx * self.s, cy * self.s, image=self._orb_img, tags=("ui", "orb"))
+            except Exception:
+                self._orb(cx, cy, r, frac, pal, ("ui", "orb"))
+        else:
+            self._orb(cx, cy, r, frac, pal, ("ui", "orb"))
         if st["busy"] or st["result"] or st["error"]:
             pct = "!" if st["error"] else ("✓" if st["result"] else (f"{int(st['frac'] * 100)}%" if st["total"] else "…"))
             self.text(cx + 1, cy + 2, pct, tags=("ui", "orb"), font="pct", fill="#000000")
@@ -755,7 +825,9 @@ class App(_Root):
     def _draw_footer(self, x0, y, x1):
         self.text(x0, y, "提示　" + TIPS[self.tip_i % len(TIPS)], tags=("ui", "tiptext"), font="s", fill=CURRENCY, anchor="w")
         x = x1
-        items = [("issue", "回報問題", lambda e: webbrowser.open(updater.ISSUES_URL)),
+        zname = dict(self.ZOOMS).get(self.z, "大")
+        items = [("zoom", "字體：" + zname, self.cycle_zoom),
+                 ("issue", "回報問題", lambda e: webbrowser.open(updater.ISSUES_URL)),
                  ("gh", "GitHub", lambda e: webbrowser.open(updater.REPO_URL)),
                  ("log", "更新紀錄", lambda e: open_path(BASE / "更新紀錄.txt")),
                  ("au", "自動更新：" + ("開" if self.cfg.get("auto_update", True) else "關"), self.toggle_auto)]
