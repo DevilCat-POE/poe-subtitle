@@ -1,3 +1,14 @@
+v0.1.41（2026-12-02）
+- 新功能：SRT 中文字幕翻成英文
+  把 SRT 丟進工具，下方會出現「校正錯字」「翻成英文」兩個按鈕
+  時間軸完全照原本的 SRT；一句話被切成好幾行時，AI 會先理解整句再把英文分到那幾行
+  遊戲術語自動從詞庫找官方英文名稱（例：時空幻術師 → Chronomancer、昇華 → Ascendancy）
+  原字幕若有聽錯的字，AI 會依上下文翻出正確意思，並列進「… 英文.review.txt」
+  輸出：「… 英文.srt」「… 中英雙語.srt」「… 英文.review.txt」
+- 支援 DeepSeek（建議，便宜）、Google Gemini、OpenAI；右下角「AI 金鑰」設定
+  金鑰存在 subtitle_ai_config.json，只在你的電腦，不會上傳、自動更新不會覆蓋
+- 指令列：python poe_translate.py 字幕.srt [--provider deepseek|gemini|openai]
+
 v0.1.40（2026-12-01）
 - 緊急修正：v0.1.37～v0.1.39 更新後工具開不起來
   原因：字體放大功能把粗體字的「斜體」參數設成 normal，Tk 只接受 roman／italic，視窗一建立就出錯

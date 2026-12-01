@@ -571,6 +571,12 @@ class App(_Root):
         y += rows_h + 14
         if st["busy"]:
             self.button("go", lx0, y, lx1, y + btnh, "■  停止辨識", self.cancel, kind="danger", font="go")
+        elif st["kind"] == "srt":                  # SRT：校正錯字 或 翻成英文
+            mid = (lx0 + lx1) / 2
+            self.button("go", lx0, y, mid - 6, y + btnh, "校正錯字", self.start, kind="primary", font="go",
+                        hint=("校正錯字", "用詞庫修正錯字、整理標點\n保留原本的時間軸與斷句"))
+            self.button("tr", mid + 6, y, lx1, y + btnh, "翻成英文", self.start_translate, kind="primary", font="go",
+                        hint=("翻成英文", "用 AI 把中文字幕翻成英文，時間軸不變\n會輸出：英文 SRT、中英雙語 SRT\n+需要 DeepSeek／Gemini／OpenAI 金鑰"))
         else:
             self.button("go", lx0, y, lx1, y + btnh, "開始產生字幕", self.start, kind="primary", font="go",
                         enabled=bool(st["file"]))
@@ -677,7 +683,7 @@ class App(_Root):
             return
         # 已選檔：用「物品說明框」呈現
         kind = st["kind"]
-        rarity, base = {"video": (UNIQUE, "影片"), "audio": (RARE, "音訊"), "srt": (MAGIC, "既有字幕（只做校正）"),
+        rarity, base = {"video": (UNIQUE, "影片"), "audio": (RARE, "音訊"), "srt": (MAGIC, "既有字幕"),
                         "json": (NORMAL, "原文 JSON（重跑斷句）")}.get(kind, (NORMAL, "檔案"))
         self.panel(x0, y0, x1, y1)
         self.rect(x0 + 4, y0 + 4, x1 - 4, y0 + 52, fill="#1f150b" if kind == "video" else HEAD, outline="")
@@ -699,7 +705,7 @@ class App(_Root):
                   font="s", fill=CURRENCY, anchor="w")
         self.link("outdir", x1 - 22, ytxt + 28, "變更", lambda e: self.pick_out(), color=GOLD, anchor="e")
         if kind == "srt":
-            note = "SRT 只會校正錯字、整理標點，保留原本的時間軸與斷句"
+            note = "可以校正錯字，或用 AI 翻成英文字幕（時間軸都不變）"
         elif kind == "json":
             note = "不重新辨識，直接用新的詞庫與斷句重做一次字幕"
         else:
@@ -796,10 +802,14 @@ class App(_Root):
             return
         if st["result"]:
             n, fixed, todo = st["result"]
-            self.text(cx, y, "字幕完成", font="big", fill=UNIQUE)
+            self.text(cx, y, "翻譯完成" if st.get("mode") == "translate" else "字幕完成", font="big", fill=UNIQUE)
             self.divider(x0 + 40, x1 - 40, y + 19, color=GOLD_DIM)
-            mods = [(f"產生 {n} 句字幕", MAGIC), (f"自動修正 {fixed} 處錯字", MAGIC),
-                    (f"待你確認 {todo} 項" if todo else "沒有需要確認的地方", RARE if todo else GEM)]
+            if st.get("mode") == "translate":
+                mods = [(f"翻譯 {n} 句英文字幕", MAGIC), ("另存一份中英雙語字幕", MAGIC),
+                        (f"待你確認 {todo} 項" if todo else "沒有需要確認的地方", RARE if todo else GEM)]
+            else:
+                mods = [(f"產生 {n} 句字幕", MAGIC), (f"自動修正 {fixed} 處錯字", MAGIC),
+                        (f"待你確認 {todo} 項" if todo else "沒有需要確認的地方", RARE if todo else GEM)]
             for i, (t, col) in enumerate(mods):
                 self.text(cx, y + 36 + i * 20, t, font="n", fill=col)
             by = y1 - 44
@@ -814,11 +824,15 @@ class App(_Root):
             self.text(cx, y + 22, st["detail"], font="s", fill=DIM, width=tw, justify="center", anchor="n")
         else:
             self.text(cx, y, "準備就緒" if st["file"] else "等待檔案", font="big", fill=GOLD if st["file"] else DIM)
-            self.text(cx, y + 24, "按下「開始產生字幕」" if st["file"] else "先把影片拖進左邊的框框", font="s", fill=DIM)
+            hint = ("選擇「校正錯字」或「翻成英文」" if st["kind"] == "srt" else "按下「開始產生字幕」") if st["file"] \
+                else "先把影片拖進左邊的框框"
+            self.text(cx, y + 24, hint, font="s", fill=DIM)
         if compact:
             return
         # 流程清單：目前進行到哪一步
-        if st["kind"] in ("srt",):
+        if st.get("mode") == "translate" and (st["busy"] or st["result"]):
+            steps = ["讀取字幕", "整理遊戲術語", "AI 翻譯成英文", "輸出英文字幕"]
+        elif st["kind"] in ("srt",):
             steps = ["讀取字幕", "詞庫校正錯字", "整理與去重", "輸出字幕"]
         elif st["kind"] == "json":
             steps = ["讀取原文", "詞庫校正錯字", "自動斷句", "輸出字幕"]
@@ -826,7 +840,10 @@ class App(_Root):
             steps = ["辨識語音", "詞庫校正錯字", "自動斷句", "輸出字幕"]
         cur = -1
         if st["busy"]:
-            cur = 0 if (st["kind"] in ("video", "audio") and st["frac"] < 0.97) else 1
+            if st.get("mode") == "translate":
+                cur = 0 if st["total"] is None else (2 if st["frac"] < 0.99 else 3)
+            else:
+                cur = 0 if (st["kind"] in ("video", "audio") and st["frac"] < 0.97) else 1
         sy = y + 74
         if y1 - 20 - sy < 4 * 26:
             return
@@ -876,7 +893,8 @@ class App(_Root):
         self.text(x0, y, "提示　" + TIPS[self.tip_i % len(TIPS)], tags=("ui", "tiptext"), font="s", fill=CURRENCY, anchor="w")
         x = x1
         zname = dict(self.ZOOMS).get(self.z, "大")
-        items = [("zoom", "字體：" + zname, self.cycle_zoom),
+        items = [("aikey", "AI 金鑰", lambda e: self.edit_ai_key()),
+                 ("zoom", "字體：" + zname, self.cycle_zoom),
                  ("issue", "回報問題", lambda e: webbrowser.open(updater.ISSUES_URL)),
                  ("gh", "GitHub", lambda e: webbrowser.open(updater.REPO_URL)),
                  ("log", "更新紀錄", lambda e: open_path(BASE / "更新紀錄.txt")),
@@ -1110,6 +1128,119 @@ class App(_Root):
             self.cv.tag_raise("tip")
         self.after(70 if self.st["busy"] else 140, self._animate)
 
+    # ───────────── 翻譯成英文 ─────────────
+    AI_PROVIDERS = [("deepseek", "DeepSeek（便宜、中文好，建議）", "https://platform.deepseek.com/api_keys"),
+                    ("gemini", "Google Gemini", "https://aistudio.google.com/apikey"),
+                    ("openai", "OpenAI", "https://platform.openai.com/api-keys")]
+    AI_CONFIG = BASE / "subtitle_ai_config.json"
+
+    def _ai_cfg(self):
+        try:
+            d = json.loads(self.AI_CONFIG.read_text(encoding="utf-8-sig"))
+            return d if isinstance(d, dict) else {}
+        except Exception:
+            return {}
+
+    def _ai_ready(self):
+        d = self._ai_cfg()
+        keys = d.get("keys") if isinstance(d.get("keys"), dict) else {}
+        return any(str(keys.get(p, "")).strip() for p, _, _ in self.AI_PROVIDERS)
+
+    def edit_ai_key(self, then=None):
+        """設定 AI 金鑰（存在 subtitle_ai_config.json：只在你的電腦，不會上傳、更新不會覆蓋）。"""
+        d = self._ai_cfg()
+        keys = dict(d.get("keys") or {}) if isinstance(d.get("keys"), dict) else {}
+        cur = d.get("translate_provider") or d.get("last_provider") or "deepseek"
+        if cur not in [p for p, _, _ in self.AI_PROVIDERS]:
+            cur = "deepseek"
+        top = tk.Toplevel(self)
+        top.title("AI 金鑰（翻譯用）")
+        top.configure(bg=BG)
+        top.transient(self)
+        top.resizable(False, False)
+        tk.Label(top, text="AI 金鑰　·　只存在你的電腦，不會上傳、自動更新不會覆蓋", bg=BG, fg=GOLD,
+                 font=self.f["h"]).pack(anchor="w", padx=16, pady=(14, 4))
+        tk.Label(top, text="翻譯會把字幕文字送到你選的 AI 服務。DeepSeek 翻一支 20 分鐘的影片大約台幣 1 元以內。",
+                 bg=BG, fg=DIM, font=self.f["s"], justify="left").pack(anchor="w", padx=16)
+        sel = tk.StringVar(top, value=cur)
+        ent = {}
+        for p, name, url in self.AI_PROVIDERS:
+            row = tk.Frame(top, bg=PANEL)
+            row.pack(fill="x", padx=16, pady=4)
+            tk.Radiobutton(row, text=name, variable=sel, value=p, bg=PANEL, fg=TEXT, selectcolor="#2a2219",
+                           activebackground=PANEL, activeforeground=GOLD_HI, font=self.f["n"], anchor="w",
+                           width=26).pack(side="left", padx=6, pady=6)
+            e = tk.Entry(row, show="•", bg="#0a0907", fg=TEXT, insertbackground=GOLD, relief="flat", width=34,
+                         font=self.f["n"])
+            e.insert(0, str(keys.get(p, "")))
+            e.pack(side="left", padx=6, ipady=3)
+            ent[p] = e
+            lk = tk.Label(row, text="取得金鑰", bg=PANEL, fg=MAGIC, cursor="hand2", font=self.f["s"])
+            lk.pack(side="left", padx=8)
+            lk.bind("<Button-1>", lambda ev, u=url: webbrowser.open(u))
+        show = tk.BooleanVar(top, value=False)
+        tk.Checkbutton(top, text="顯示金鑰", variable=show, bg=BG, fg=DIM, selectcolor="#2a2219",
+                       activebackground=BG, font=self.f["s"],
+                       command=lambda: [e.configure(show="" if show.get() else "•") for e in ent.values()]
+                       ).pack(anchor="w", padx=16)
+        bar = tk.Frame(top, bg=BG)
+        bar.pack(fill="x", padx=16, pady=(6, 14))
+
+        def save():
+            nk = {p: e.get().strip() for p, e in ent.items()}
+            if not nk.get(sel.get()):
+                return messagebox.showwarning("還沒填金鑰", "選擇的 AI 服務還沒有填金鑰。", parent=top)
+            d2 = self._ai_cfg()
+            old = d2.get("keys") if isinstance(d2.get("keys"), dict) else {}
+            old.update({p: v for p, v in nk.items() if v})
+            for p, v in nk.items():
+                if not v:
+                    old.pop(p, None)
+            d2["keys"], d2["translate_provider"] = old, sel.get()
+            try:
+                self.AI_CONFIG.write_text(json.dumps(d2, ensure_ascii=False, indent=2), encoding="utf-8")
+            except Exception as ex:
+                return messagebox.showerror("存檔失敗", str(ex), parent=top)
+            top.destroy()
+            self.say("（AI 金鑰已儲存）\n", "gem")
+            if then:
+                then()
+
+        tk.Button(bar, text="儲存", command=save, bg="#4b1a12", fg="#f3dfb3", activebackground="#6a2618",
+                  relief="flat", bd=0, padx=22, pady=6, font=self.f["b"], cursor="hand2").pack(side="right")
+        tk.Button(bar, text="取消", command=top.destroy, bg=PANEL, fg=DIM, relief="flat", bd=0, padx=14, pady=6,
+                  font=self.f["s"], cursor="hand2").pack(side="right", padx=8)
+
+    def start_translate(self, *_):
+        st = self.st
+        if st["busy"] or not st["file"]:
+            return
+        src = Path(st["file"])
+        if not src.exists():
+            return messagebox.showwarning("找不到檔案", "這個檔案已經不在原本的位置，請重新選擇。")
+        if not self._ai_ready():
+            return self.edit_ai_key(then=self.start_translate)
+        out = st["out_dir"] or str(src.parent / "字幕輸出")
+        py = Path(sys.executable)
+        if py.name.lower() == "pythonw.exe" and py.with_name("python.exe").exists():
+            py = py.with_name("python.exe")
+        argv = [str(py), "-u", str(BASE / "poe_translate.py"), str(src), "--out-dir", out]
+        if self.cfg.get("vocab") and Path(self.cfg["vocab"]).exists():
+            argv += ["--vocab", self.cfg["vocab"]]
+        env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+        try:
+            self.proc = subprocess.Popen(argv, cwd=str(BASE), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                         stdin=subprocess.DEVNULL, env=env,
+                                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except Exception as ex:
+            return messagebox.showerror("無法啟動", str(ex))
+        st.update(busy=True, result=None, error=None, cancelled=False, frac=0.0, total=None, t0=None, pos0=0.0,
+                  out_dir=out, out_path="", started=time.time(), mode="translate",
+                  stage="準備翻譯…", detail="讀取字幕、整理遊戲術語")
+        self.say(f"\n── 開始翻譯成英文：{src.name} ──\n", "head")
+        threading.Thread(target=self._reader, args=(self.proc,), daemon=True).start()
+        self.render()
+
     # ───────────── 個人詞庫編輯 ─────────────
     def edit_personal(self):
         rows, extra = [], []
@@ -1230,7 +1361,7 @@ class App(_Root):
         except Exception as ex:
             return messagebox.showerror("無法啟動", str(ex))
         st.update(busy=True, result=None, error=None, cancelled=False, frac=0.0, total=None, t0=None, pos0=0.0,
-                  out_dir=out, out_path="", started=time.time(),
+                  out_dir=out, out_path="", started=time.time(), mode="fix",
                   stage="準備中…" if st["kind"] in ("video", "audio") else "校正中…",
                   detail="轉換音訊、載入辨識模型（第一次使用會下載約 3GB）" if st["kind"] in ("video", "audio") else "")
         self.say(f"\n── 開始處理：{media.name} ──\n", "head")
@@ -1261,6 +1392,16 @@ class App(_Root):
     def _parse(self, chunk):
         st = self.st
         for ln in chunk.replace("\r", "\n").split("\n"):
+            m = re.search(r"翻譯進度 (\d+)/(\d+)", ln)
+            if m:
+                a, b = int(m.group(1)), max(1, int(m.group(2)))
+                st.update(total=float(b), frac=min(0.99, 0.02 + 0.97 * a / b), stage="AI 翻譯中",
+                          detail=f"已翻譯 {a} / {b} 句")
+                continue
+            m = re.search(r"完成：翻譯 (\d+) 句字幕，待確認 (\d+) 項", ln)
+            if m:
+                st["result"] = (int(m.group(1)), 0, int(m.group(2)))
+                continue
             m = re.search(r"音訊長度 .*?（(\d+) 秒）", ln)
             if m:
                 st.update(total=float(m.group(1)), stage="載入辨識模型…",
@@ -1287,9 +1428,13 @@ class App(_Root):
             m = re.search(r"輸出資料夾：(.+)$", ln)
             if m:
                 st["out_dir"] = m.group(1).strip()
-                stem = Path(st["file"]).stem.replace(" 原文", "")
-                st["out_path"] = str(Path(st["out_dir"]) / f"{stem} 字幕.review.txt")
-            if re.search(r"找不到|缺少|Error|錯誤", ln):
+                if st.get("mode") == "translate":
+                    stem = re.sub(r"\s*(字幕|繁中|中文)$", "", Path(st["file"]).stem)
+                    st["out_path"] = str(Path(st["out_dir"]) / f"{stem} 英文.review.txt")
+                else:
+                    stem = Path(st["file"]).stem.replace(" 原文", "")
+                    st["out_path"] = str(Path(st["out_dir"]) / f"{stem} 字幕.review.txt")
+            if re.search(r"找不到|缺少|Error|錯誤|金鑰|餘額|連不上", ln):
                 st["last_err"] = ln.strip()
 
     def _finish(self, code):

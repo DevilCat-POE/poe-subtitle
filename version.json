@@ -1,6 +1,6 @@
 {
-  "version": "0.1.40",
-  "notes": "緊急修正：v0.1.37～0.1.39 開不起來的問題（字體設定錯誤）。另外啟動失敗時會跳出提示，並把錯誤存成「錯誤紀錄.txt」。",
+  "version": "0.1.41",
+  "notes": "新功能：SRT 中文字幕翻成英文。丟 SRT 進來會出現「翻成英文」按鈕，用 DeepSeek／Gemini／OpenAI 翻譯，時間軸不變，輸出英文 SRT 與中英雙語 SRT，遊戲術語用官方英文名稱。右下角「AI 金鑰」可設定金鑰。",
   "obsolete": [
     "SubtitleAI_Studio.exe",
     "啟動字幕工具.bat",
