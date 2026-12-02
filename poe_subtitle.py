@@ -28,7 +28,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-VERSION = "0.1.42"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
+VERSION = "0.1.43"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
 
 CJK = r"一-鿿"
 CJK_RE = re.compile(f"[{CJK}]")
@@ -51,7 +51,9 @@ def _boundary(term):
     """純 ASCII 詞要求前後不是英數字，避免 pv 命中 pve 的一部分。"""
     esc = re.escape(term)
     if re.fullmatch(r"[A-Za-z0-9 ]+", term):
-        return rf"(?<![A-Za-z0-9]){esc}(?![A-Za-z0-9])"
+        # 英文字開頭的詞允許前面緊接數字（10db、10Devi 這種價格寫法）
+        before = r"(?<![A-Za-z])" if term[0].isalpha() else r"(?<![A-Za-z0-9])"
+        return rf"{before}{esc}(?![A-Za-z0-9])"
     return esc
 
 
@@ -790,6 +792,9 @@ def dedupe_cues(cues, maxw):
     return res, notes
 
 
+LOW_CONF = 0.2   # 1202 POB 教學實測：0.45 會標 250 句、只有兩成真的有錯；0.2 標約 60 句、三成有錯
+
+
 def check_cues(cues, maxw, max_dur):
     issues = []
     for i, c in enumerate(cues):
@@ -799,7 +804,7 @@ def check_cues(cues, maxw, max_dur):
         for line in c["text"].split("\n"):
             if width(line) > maxw + 0.01:
                 issues.append((c["start"], "過寬", f"第 {i + 1} 句「{line}」"))
-        if c.get("conf", 1.0) < 0.45:
+        if c.get("conf", 1.0) < LOW_CONF:
             issues.append((c["start"], "低信心", f"第 {i + 1} 句「{c['text'].replace(chr(10), ' ')}」辨識信心低，請聽原音"))
     for i in range(1, len(cues)):
         gap = cues[i]["start"] - cues[i - 1]["end"]
@@ -812,6 +817,20 @@ def check_cues(cues, maxw, max_dur):
         if streak == 3:
             issues.append((cues[i]["start"], "疑似幻聽", f"「{cues[i]['text']}」連續重複 3 次以上"))
     return issues
+
+
+def drop_tail_hallucination(cues, gap=15.0, maxn=3):
+    """片尾道別後隔了很久才出現的 1～3 句，幾乎都是 Whisper 在靜音／背景音樂裡的幻聽，直接刪掉並記在報告。"""
+    bye = re.compile(r"掰掰|拜拜|再見|下次見|bye", re.I)
+    for i in range(len(cues) - 1, -1, -1):
+        if bye.search(cues[i]["text"]):
+            tail = cues[i + 1:]
+            if tail and len(tail) <= maxn and tail[0]["start"] - cues[i]["end"] >= gap:
+                notes = [(t["start"], "已刪除片尾幻聽", f"「{t['text'].replace(chr(10), ' ')}」（道別後 {t['start'] - cues[i]['end']:.0f} 秒才出現）")
+                         for t in tail]
+                return cues[:i + 1], notes
+            break
+    return cues, []
 
 
 def write_review(path, auto_log, flags, issues, title):
@@ -1039,7 +1058,8 @@ def main(argv=None):
             c["text"] = wrap_plain("".join(x[0] for x in u), args.max_width) if args.lines > 1 else " ".join("".join(x[0] for x in u).split())
             flags += find_flags(c["text"], lambda i, c=c: c["start"], vocab)
         cues, dnotes = dedupe_cues(cues, args.max_width if args.lines > 1 else 1000)
-        issues = check_cues(cues, args.max_width if args.lines > 1 else 1000, args.max_dur) + dnotes
+        cues, tnotes = drop_tail_hallucination(cues)
+        issues = check_cues(cues, args.max_width if args.lines > 1 else 1000, args.max_dur) + dnotes + tnotes
     else:
         notes = []
         if ext == ".json":
@@ -1059,7 +1079,8 @@ def main(argv=None):
         for c in cues:
             c["text"] = _fix_join(c["text"])      # 黏字、2 C→2C、都都都→都、詞中空格
         cues, dnotes = dedupe_cues(cues, args.max_width if args.lines > 1 else 1000)
-        issues = check_cues(cues, max(args.max_width, args.cjk_width) * args.lines, args.max_dur) + dnotes + notes
+        cues, tnotes = drop_tail_hallucination(cues)
+        issues = check_cues(cues, max(args.max_width, args.cjk_width) * args.lines, args.max_dur) + dnotes + notes + tnotes
 
     write_srt(cues, out / f"{stem} 字幕.srt", args.snap_gap)
     write_review(out / f"{stem} 字幕.review.txt", auto_log, flags, issues, stem)
