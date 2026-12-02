@@ -28,7 +28,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-VERSION = "0.1.43"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
+VERSION = "0.1.44"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
 
 CJK = r"一-鿿"
 CJK_RE = re.compile(f"[{CJK}]")
@@ -213,8 +213,13 @@ def apply_auto(units, vocab, log):
 def find_flags(text, timeat, vocab):
     """只標記、不修改：人工確認詞、同音詞條、差一字詞條。"""
     flags = []
+    seen = set()
     for rx, w, z, n in vocab.flag_re:
         for m in rx.finditer(text):
+            key = (m.start(), m.group(0).lower(), z)   # 同一條規則出現在好幾個詞庫時只列一次
+            if key in seen:
+                continue
+            seen.add(key)
             flags.append((timeat(m.start()), "待確認詞", f"「{m.group(0)}」可能是「{z}」" + (f"（{n}）" if n else "")))
     seen = set()
     cjk_run = [(m.start(), m.group(0)) for m in re.finditer(f"[{CJK}]+", text)]
@@ -792,7 +797,7 @@ def dedupe_cues(cues, maxw):
     return res, notes
 
 
-LOW_CONF = 0.2   # 1202 POB 教學實測：0.45 會標 250 句、只有兩成真的有錯；0.2 標約 60 句、三成有錯
+LOW_CONF = 0.15  # 1120～1202 五支影片實測：低信心句只有約三成真的有錯（整體錯誤率約兩成），0.15 與 0.2 準度相同但提示少三成
 
 
 def check_cues(cues, maxw, max_dur):
