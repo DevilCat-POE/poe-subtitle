@@ -48,17 +48,52 @@ def say(*a):
 
 
 # ───────────── SRT ─────────────
-def read_srt(path):
-    raw = Path(path).read_bytes()
+_SBV_RE = re.compile(r"^\s*(\d+:\d{1,2}:\d{1,2}[.,]\d{1,3})\s*,\s*(\d+:\d{1,2}:\d{1,2}[.,]\d{1,3})\s*$")
+
+
+def _ts(x):
+    """各種時間寫法 → SRT 的 HH:MM:SS,mmm（支援 0:00:01.500、00:01.500、00:00:01,500）。"""
+    x = x.strip().replace(",", ".")
+    parts = x.split(":")
+    if len(parts) == 2:
+        parts = ["0"] + parts
+    h, m, s = parts[-3], parts[-2], parts[-1]
+    sec, _, ms = s.partition(".")
+    return f"{int(h):02d}:{int(m):02d}:{int(sec):02d},{(ms + '000')[:3]}"
+
+
+def normalize_subs(s):
+    """SRT／YouTube SBV／WebVTT 都轉成 SRT 文字。SBV 是 YouTube Studio 下載的字幕，
+    時間寫成「0:00:00.100,0:00:01.880」，沒有序號和 -->。"""
+    s = s.replace("\ufeff", "").replace("\r\n", "\n").replace("\r", "\n")
+    out = []
+    for ln in s.split("\n"):
+        m = _SBV_RE.match(ln)
+        if m:
+            out.append(f"{_ts(m.group(1))} --> {_ts(m.group(2))}")
+        elif "-->" in ln:
+            a, b = ln.split("-->", 1)
+            b = b.strip().split()[0] if b.strip() else b          # 去掉 VTT 的位置設定
+            try:
+                out.append(f"{_ts(a)} --> {_ts(b)}")
+            except Exception:
+                out.append(ln)
+        else:
+            out.append(ln)
+    return "\n".join(out)
+
+
+def _decode(raw):
     for enc in ("utf-8-sig", "utf-16", "cp950", "gb18030"):
         try:
-            s = raw.decode(enc)
-            break
+            return raw.decode(enc)
         except UnicodeDecodeError:
             continue
-    else:
-        s = raw.decode("utf-8", errors="replace")
-    s = s.replace("\r\n", "\n").replace("\r", "\n")
+    return raw.decode("utf-8", errors="replace")
+
+
+def read_srt(path):
+    s = normalize_subs(_decode(Path(path).read_bytes()))
     cues = []
     for blk in re.split(r"\n\s*\n", s.strip()):
         lines = [x for x in blk.split("\n")]

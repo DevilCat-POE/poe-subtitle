@@ -28,7 +28,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-VERSION = "0.1.45"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
+VERSION = "0.1.46"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
 
 CJK = r"一-鿿"
 CJK_RE = re.compile(f"[{CJK}]")
@@ -699,8 +699,52 @@ def _fix_join(t):
     return t
 
 
+_SBV_RE = re.compile(r"^\s*(\d+:\d{1,2}:\d{1,2}[.,]\d{1,3})\s*,\s*(\d+:\d{1,2}:\d{1,2}[.,]\d{1,3})\s*$")
+
+
+def _ts(x):
+    """各種時間寫法 → SRT 的 HH:MM:SS,mmm（支援 0:00:01.500、00:01.500、00:00:01,500）。"""
+    x = x.strip().replace(",", ".")
+    parts = x.split(":")
+    if len(parts) == 2:
+        parts = ["0"] + parts
+    h, m, s = parts[-3], parts[-2], parts[-1]
+    sec, _, ms = s.partition(".")
+    return f"{int(h):02d}:{int(m):02d}:{int(sec):02d},{(ms + '000')[:3]}"
+
+
+def normalize_subs(s):
+    """SRT／YouTube SBV／WebVTT 都轉成 SRT 文字。SBV 是 YouTube Studio 下載的字幕，
+    時間寫成「0:00:00.100,0:00:01.880」，沒有序號和 -->。"""
+    s = s.replace("\ufeff", "").replace("\r\n", "\n").replace("\r", "\n")
+    out = []
+    for ln in s.split("\n"):
+        m = _SBV_RE.match(ln)
+        if m:
+            out.append(f"{_ts(m.group(1))} --> {_ts(m.group(2))}")
+        elif "-->" in ln:
+            a, b = ln.split("-->", 1)
+            b = b.strip().split()[0] if b.strip() else b          # 去掉 VTT 的位置設定
+            try:
+                out.append(f"{_ts(a)} --> {_ts(b)}")
+            except Exception:
+                out.append(ln)
+        else:
+            out.append(ln)
+    return "\n".join(out)
+
+
+def _decode(raw):
+    for enc in ("utf-8-sig", "utf-16", "cp950", "gb18030"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", errors="replace")
+
+
 def parse_srt(path):
-    raw = Path(path).read_text(encoding="utf-8-sig").replace("\r\n", "\n")
+    raw = normalize_subs(_decode(Path(path).read_bytes()))
     out = []
     for block in re.split(r"\n\s*\n", raw.strip()):
         lines = block.split("\n")
@@ -1054,7 +1098,7 @@ def main(argv=None):
     auto_log, flags = [], []
     ext = src.suffix.lower()
 
-    if ext == ".srt":                                   # 只校正既有 SRT
+    if ext in (".srt", ".sbv", ".vtt"):                 # 只校正既有字幕（SBV／VTT 也會轉成 SRT 輸出）
         cues = parse_srt(src)
         for c in cues:
             u = words_to_units([{"w": _fix_join(c["text"].replace("\n", " ")), "s": c["start"], "e": c["end"], "p": 1.0}])

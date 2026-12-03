@@ -1,3 +1,9 @@
+v0.1.46（2026-12-04）
+- 支援 YouTube Studio 下載的 SBV 字幕：時間寫成「0:00:00.100,0:00:01.880」、沒有序號和 -->
+  以前就算副檔名是 .srt，內容是 SBV 也會讀不到；現在 .srt／.sbv／.vtt 都能讀
+  校正錯字、翻成英文都會輸出標準 SRT
+- 檔案讀取也支援 Big5、UTF-16 等其他編碼
+
 v0.1.45（2026-12-04）
 - 翻譯功能新增 Claude（Anthropic）可選，預設模型 claude-sonnet-5-5
   金鑰要到 console.anthropic.com 申請（API 是另外計費，和 Claude 訂閱方案分開）

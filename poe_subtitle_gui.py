@@ -111,7 +111,8 @@ GAMES = [("流亡黯道 1 + 2", "poe", "兩代的術語都會用來校正。"),
          ("火炬之光", "torchlight", "火炬之光：無限 的術語。")]
 VIDEO_EXT = {".mp4", ".mov", ".mkv", ".avi", ".webm", ".ts", ".flv"}
 AUDIO_EXT = {".mp3", ".wav", ".m4a", ".flac", ".aac", ".ogg"}
-MEDIA_EXT = VIDEO_EXT | AUDIO_EXT | {".srt", ".json"}
+SUB_EXT = {".srt", ".sbv", ".vtt"}                 # SBV＝YouTube Studio 下載的字幕
+MEDIA_EXT = VIDEO_EXT | AUDIO_EXT | SUB_EXT | {".json"}
 
 TIPS = [
     "字幕比聲音早出現？把「字幕延後」調大一點；太晚就調小。",
@@ -675,7 +676,7 @@ class App(_Root):
             msg = "放開滑鼠，就是這個檔案！" if st["dragging"] else (
                 "把影片、音訊或 SRT 拖曳到這裡" if HAS_DND else "點這裡選擇影片、音訊或 SRT")
             self.text(cx, cy - 14, msg, tags=("ui", "drop"), font="big", fill=GOLD if not st["dragging"] else GOLD_HI)
-            self.text(cx, cy + 14, ("或點這裡選擇檔案　·　" if HAS_DND else "") + "MP4 · MKV · MOV · MP3 · WAV · M4A · SRT",
+            self.text(cx, cy + 14, ("或點這裡選擇檔案　·　" if HAS_DND else "") + "MP4 · MKV · MOV · MP3 · WAV · M4A · SRT · SBV",
                       tags=("ui", "drop"), font="s", fill=DIM)
             self.cv.tag_bind("drop", "<Enter>", lambda e: (self.cv.itemconfigure("drop_r", outline=GOLD), self.cv.configure(cursor="hand2")))
             self.cv.tag_bind("drop", "<Leave>", lambda e: (self.cv.itemconfigure("drop_r", outline=col), self.cv.configure(cursor="")))
@@ -990,7 +991,7 @@ class App(_Root):
 
     def set_file(self, path):
         ext = path.suffix.lower()
-        kind = "video" if ext in VIDEO_EXT else "audio" if ext in AUDIO_EXT else ext.lstrip(".")
+        kind = "video" if ext in VIDEO_EXT else "audio" if ext in AUDIO_EXT else "srt" if ext in SUB_EXT else ext.lstrip(".")
         try:
             size = path.stat().st_size
         except OSError:
@@ -1019,7 +1020,7 @@ class App(_Root):
             return
         p = filedialog.askopenfilename(title="選擇影片或音訊", filetypes=[
             ("影音檔", "*.mp4 *.mov *.mkv *.avi *.webm *.ts *.flv *.mp3 *.wav *.m4a *.flac *.aac *.ogg"),
-            ("既有字幕 SRT（只做校正）", "*.srt"), ("原文 JSON", "*.json"), ("所有檔案", "*.*")])
+            ("既有字幕（SRT／YouTube SBV／VTT）", "*.srt *.sbv *.vtt"), ("原文 JSON", "*.json"), ("所有檔案", "*.*")])
         if p:
             self.route_path(p)
 

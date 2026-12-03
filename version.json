@@ -1,6 +1,6 @@
 {
-  "version": "0.1.45",
-  "notes": "翻譯功能新增 Claude（Anthropic）：在「AI 金鑰」貼上 console.anthropic.com 的 API Key 即可使用。",
+  "version": "0.1.46",
+  "notes": "支援 YouTube Studio 下載的 SBV 字幕（時間寫成 0:00:00.100,0:00:01.880 的格式），也支援 WebVTT；副檔名是 .srt 但內容是 SBV 也能讀，校正和翻譯都會輸出標準 SRT。",
   "obsolete": [
     "SubtitleAI_Studio.exe",
     "啟動字幕工具.bat",
