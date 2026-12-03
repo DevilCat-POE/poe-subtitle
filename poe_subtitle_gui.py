@@ -576,7 +576,7 @@ class App(_Root):
             self.button("go", lx0, y, mid - 6, y + btnh, "校正錯字", self.start, kind="primary", font="go",
                         hint=("校正錯字", "用詞庫修正錯字、整理標點\n保留原本的時間軸與斷句"))
             self.button("tr", mid + 6, y, lx1, y + btnh, "翻成英文", self.start_translate, kind="primary", font="go",
-                        hint=("翻成英文", "用 AI 把中文字幕翻成英文，時間軸不變\n會輸出：英文 SRT、中英雙語 SRT\n+需要 DeepSeek／Gemini／OpenAI 金鑰"))
+                        hint=("翻成英文", "用 AI 把中文字幕翻成英文，時間軸不變\n會輸出：英文 SRT、中英雙語 SRT\n+需要 DeepSeek／Gemini／OpenAI／Claude 金鑰"))
         else:
             self.button("go", lx0, y, lx1, y + btnh, "開始產生字幕", self.start, kind="primary", font="go",
                         enabled=bool(st["file"]))
@@ -1131,7 +1131,8 @@ class App(_Root):
     # ───────────── 翻譯成英文 ─────────────
     AI_PROVIDERS = [("deepseek", "DeepSeek（便宜、中文好，建議）", "https://platform.deepseek.com/api_keys"),
                     ("gemini", "Google Gemini", "https://aistudio.google.com/apikey"),
-                    ("openai", "OpenAI", "https://platform.openai.com/api-keys")]
+                    ("openai", "OpenAI", "https://platform.openai.com/api-keys"),
+                    ("claude", "Claude（Anthropic）", "https://console.anthropic.com/settings/keys")]
     AI_CONFIG = BASE / "subtitle_ai_config.json"
 
     def _ai_cfg(self):

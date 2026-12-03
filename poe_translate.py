@@ -30,6 +30,7 @@ PROVIDERS = {
     "gemini": {"name": "Google Gemini", "model": "gemini-2.5-flash",
                "url": "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"},
     "openai": {"name": "OpenAI", "model": "gpt-4.1-mini", "url": "https://api.openai.com/v1/chat/completions"},
+    "claude": {"name": "Claude（Anthropic）", "model": "claude-sonnet-5-5", "url": "https://api.anthropic.com/v1/messages"},
 }
 
 # 不在詞庫英文欄、但一定要固定的譯名
@@ -145,7 +146,7 @@ def pick_provider(want=None):
     cfg = load_config()
     keys = cfg.get("keys") if isinstance(cfg.get("keys"), dict) else {}
     env = {p: os.environ.get(p.upper() + "_API_KEY", "") for p in PROVIDERS}
-    order = [want] if want else [cfg.get("translate_provider"), cfg.get("last_provider"), "deepseek", "gemini", "openai"]
+    order = [want] if want else [cfg.get("translate_provider"), cfg.get("last_provider"), "deepseek", "gemini", "openai", "claude"]
     for p in order:
         if p in PROVIDERS and (keys.get(p) or env.get(p)):
             model = (cfg.get("models") or {}).get(p) or PROVIDERS[p]["model"]
@@ -181,6 +182,11 @@ def _post(url, body, headers, timeout=180):
 
 
 def call_ai(provider, key, model, prompt):
+    if provider == "claude":
+        body = {"model": model, "max_tokens": 8000, "temperature": 0.3, "system": SYSTEM,
+                "messages": [{"role": "user", "content": prompt}]}
+        d = _post(PROVIDERS["claude"]["url"], body, {"x-api-key": key, "anthropic-version": "2023-06-01"})
+        return "".join(b.get("text", "") for b in d.get("content", []) if b.get("type") == "text")
     if provider == "gemini":
         url = PROVIDERS["gemini"]["url"].format(model=model)
         body = {"systemInstruction": {"parts": [{"text": SYSTEM}]},

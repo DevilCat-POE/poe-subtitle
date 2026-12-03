@@ -1,6 +1,6 @@
 {
-  "version": "0.1.44",
-  "notes": "用 1120～1202 五支舊影片重新校驗：修正「學富之筆」被改成「懸浮之筆」，新增十多條誤聽修正（永續之鐘、黑鐮之訓、意涵之光、不潔之力、祭血術…）；校正報告的重複提示合併、低信心提示再減少約三成。",
+  "version": "0.1.45",
+  "notes": "翻譯功能新增 Claude（Anthropic）：在「AI 金鑰」貼上 console.anthropic.com 的 API Key 即可使用。",
   "obsolete": [
     "SubtitleAI_Studio.exe",
     "啟動字幕工具.bat",
