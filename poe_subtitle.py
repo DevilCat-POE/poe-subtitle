@@ -29,7 +29,7 @@ import tempfile
 from pathlib import Path
 import poe_script
 
-VERSION = "0.1.48"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
+VERSION = "0.1.49"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
 
 CJK = r"一-鿿"
 CJK_RE = re.compile(f"[{CJK}]")
@@ -1063,41 +1063,6 @@ def get_converter():
         return None
 
 
-def _apply_script_chars(chars, script, args, log):
-    """有逐字時間（原文.json／影片）：講稿涵蓋的部分照講稿斷句，講稿外的口說用原本的斷句。"""
-    idx = [i for i, c in enumerate(chars) if c[0].strip() and c[0] not in poe_script.SEP]
-    sc = [(chars[i][0], chars[i][1], chars[i][2]) for i in idx]
-    cues, extra = poe_script.align(sc, script, log)
-    if cues is None:
-        return None
-    for c in cues:
-        c["start"] += args.offset
-        c["end"] += args.offset
-    for a, b in extra:
-        sub = chars[idx[a]: idx[b - 1] + 1]
-        cues += build_cues(sub, args.max_width, args.max_dur, args.gap, args.lines, args.cjk_width, offset=args.offset)
-    return poe_script.finalize(cues)
-
-
-def _apply_script_srt(cues, script, log):
-    """只有字幕（沒有逐字時間）：每個字平均分配該句時間後對齊講稿；講稿外的句子保留原樣。"""
-    sc, owner = [], []
-    for k, c in enumerate(cues):
-        part = poe_script.chars_from_cues([c])
-        sc += part
-        owner += [k] * len(part)
-    new, extra = poe_script.align(sc, script, log)
-    if new is None:
-        return cues
-    keep = set()
-    for a, b in extra:
-        ks = owner[a:b]
-        for k in set(ks):
-            if ks.count(k) * 2 >= sum(1 for o in owner if o == k):
-                keep.add(k)
-    return poe_script.finalize(new + [dict(cues[k]) for k in sorted(keep)])
-
-
 def main(argv=None):
     ap = argparse.ArgumentParser(description="流亡黯道 繁體中文字幕工具")
     ap.add_argument("input", help="mp4/mp3/wav 等影音檔，或 原文.json，或 .srt")
@@ -1120,7 +1085,7 @@ def main(argv=None):
     ap.add_argument("--offset", type=float, default=0.2, help="字幕整體延後秒數（預設 0.2；字幕偏早就調大、偏晚就調小或負數）")
     ap.add_argument("--cjk-width", type=int, default=16, help="含中文的句子每行字數上限（預設 16；依使用者親手字幕：平均約 10 字、九成在 15 字內）")
     ap.add_argument("--lines", type=int, default=1, choices=[1, 2], help="每句字幕行數（預設 1，與剪映相同）")
-    ap.add_argument("--script", default=None, help="講稿 txt：字幕照講稿每一行斷句、錯字換成講稿寫法（預設自動找影片旁的「<檔名>.txt」或「<檔名> 講稿.txt」）")
+    ap.add_argument("--script", default=None, help="講稿 txt：斷句不變，聽錯的字換成講稿寫法（預設自動找影片旁的「<檔名>.txt」或「<檔名> 講稿.txt」）")
     ap.add_argument("--no-script", action="store_true", help="就算有講稿也不要套用")
     args = ap.parse_args(argv)
     print('字幕工具 v' + VERSION)
@@ -1154,7 +1119,7 @@ def main(argv=None):
         cues, dnotes = dedupe_cues(cues, args.max_width if args.lines > 1 else 1000)
         cues, tnotes = drop_tail_hallucination(cues)
         if script:
-            cues = _apply_script_srt(cues, script, snotes)
+            cues = poe_script.apply_script(cues, script, snotes)
         issues = check_cues(cues, args.max_width if args.lines > 1 else 1000, args.max_dur) + dnotes + tnotes + snotes
     else:
         notes = []
@@ -1171,11 +1136,9 @@ def main(argv=None):
         chars = units_to_chars(units)
         text = "".join(c[0] for c in chars)
         flags = find_flags(text, lambda i: chars[min(i, len(chars) - 1)][1], vocab)
-        cues = None
+        cues = build_cues(chars, args.max_width, args.max_dur, args.gap, args.lines, args.cjk_width, offset=args.offset)
         if script:
-            cues = _apply_script_chars(chars, script, args, snotes)
-        if cues is None:
-            cues = build_cues(chars, args.max_width, args.max_dur, args.gap, args.lines, args.cjk_width, offset=args.offset)
+            cues = poe_script.apply_script(cues, script, snotes)
         for c in cues:
             c["text"] = _fix_join(c["text"])      # 黏字、2 C→2C、都都都→都、詞中空格
         cues, dnotes = dedupe_cues(cues, args.max_width if args.lines > 1 else 1000)
