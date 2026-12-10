@@ -39,7 +39,7 @@ ISSUES_URL = f"https://github.com/{REPO}/issues"
 PROTECTED = [
     "個人*", "使用者設定.json", "subtitle_ai_config.json", "*.srt", "*.review.txt",
     "交接文件*.md", "ffmpeg.exe", "ffprobe.exe", "desktop.ini",
-    ".venv/*", "_backup/*", "字幕/*", "字幕輸出/*", "__pycache__/*", ".git/*",
+    ".venv/*", "_backup/*", "字幕/*", "字幕輸出/*", "原文庫/*", "__pycache__/*", ".git/*",
 ]
 
 

@@ -7,6 +7,7 @@ subtitle_ai_config.json
 *.review.txt
 字幕/
 字幕輸出/
+原文庫/
 _backup/
 
 # 環境

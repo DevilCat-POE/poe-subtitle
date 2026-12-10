@@ -20,6 +20,7 @@ poe_subtitle.py — 流亡黯道 (Path of Exile) 繁體中文字幕工具
 """
 import argparse
 import csv
+import difflib
 import json
 import math
 import re
@@ -27,9 +28,10 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+import poe_archive
 import poe_script
 
-VERSION = "0.1.49"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
+VERSION = "0.1.50"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
 
 CJK = r"一-鿿"
 CJK_RE = re.compile(f"[{CJK}]")
@@ -197,15 +199,28 @@ def apply_auto(units, vocab, log):
             piece += text[pos:a] + right
             pos = b
         piece += text[pos:offs[i1 + 1]]   # 保留命中範圍之外的字（空格、標點）
-        s, e = units[i0][1], units[i1][2]
         p = min(u[3] for u in units[i0:i1 + 1])
-        toks = TOKEN_RE.findall(piece)
-        total = sum(len(t) for t in toks) or 1
-        k = 0
-        for t in toks:
-            x = s + (e - s) * k / total
-            k += len(t)
-            out.append([t, x, s + (e - s) * k / total, p])
+        # 逐字時間：原本每個字的 (起, 迄)；替換後的字盡量沿用對應原字的時間，保留字與字之間的停頓（斷句靠它）
+        oldt = []
+        for u in units[i0:i1 + 1]:
+            n = len(u[0]) or 1
+            oldt += [(u[1] + (u[2] - u[1]) * k / n, u[1] + (u[2] - u[1]) * (k + 1) / n) for k in range(len(u[0]))]
+        orig = text[offs[i0]:offs[i1 + 1]]
+        newt = [None] * len(piece)
+        for tag, a1, a2, b1, b2 in difflib.SequenceMatcher(None, orig, piece, autojunk=False).get_opcodes():
+            if tag == "equal" or (a2 - a1) == (b2 - b1):
+                for d in range(b2 - b1):
+                    newt[b1 + d] = oldt[a1 + d] if a1 + d < len(oldt) else oldt[-1]
+            elif b2 > b1:
+                s0 = oldt[a1][0] if a1 < len(oldt) else oldt[-1][1]
+                e0 = oldt[a2 - 1][1] if a2 > a1 else s0
+                for d in range(b2 - b1):
+                    newt[b1 + d] = (s0 + (e0 - s0) * d / (b2 - b1), s0 + (e0 - s0) * (d + 1) / (b2 - b1))
+        pos = 0
+        for t in TOKEN_RE.findall(piece):
+            k = piece.find(t, pos)
+            out.append([t, newt[k][0], newt[k + len(t) - 1][1], p])
+            pos = k + len(t)
         last = i1 + 1
     out.extend(units[last:])
     return out
@@ -1087,6 +1102,7 @@ def main(argv=None):
     ap.add_argument("--lines", type=int, default=1, choices=[1, 2], help="每句字幕行數（預設 1，與剪映相同）")
     ap.add_argument("--script", default=None, help="講稿 txt：斷句不變，聽錯的字換成講稿寫法（預設自動找影片旁的「<檔名>.txt」或「<檔名> 講稿.txt」）")
     ap.add_argument("--no-script", action="store_true", help="就算有講稿也不要套用")
+    ap.add_argument("--no-pack", action="store_true", help="丟 SRT 進來時不要產生學習包")
     args = ap.parse_args(argv)
     print('字幕工具 v' + VERSION)
 
@@ -1100,7 +1116,7 @@ def main(argv=None):
     conv = get_converter()
     auto_log, flags = [], []
     ext = src.suffix.lower()
-    script = None
+    script, sp = None, None
     if not args.no_script:
         sp = Path(args.script) if args.script else poe_script.find_script(src, stem)
         if sp and sp.exists():
@@ -1110,6 +1126,12 @@ def main(argv=None):
 
     if ext in (".srt", ".sbv", ".vtt"):                 # 只校正既有字幕（SBV／VTT 也會轉成 SRT 輸出）
         cues = parse_srt(src)
+        if not args.no_pack:                            # 人工改好的字幕 → 從原文庫找原文，打包成學習包
+            zp, score = poe_archive.make_pack(src, "".join(c["text"] for c in cues), out, sp, VERSION)
+            if zp:
+                print(f"已產生學習包：{zp.name}（原文吻合 {score:.0%}），把這個 zip 丟給 Claude 就能學習你的修改。")
+            else:
+                print("原文庫裡找不到這支影片的原文（只有用 v0.1.50 以後產生的字幕才會自動保存原文），不產生學習包。")
         for c in cues:
             u = words_to_units([{"w": _fix_join(c["text"].replace("\n", " ")), "s": c["start"], "e": c["end"], "p": 1.0}])
             to_traditional(u, conv)
@@ -1146,6 +1168,9 @@ def main(argv=None):
         issues = check_cues(cues, max(args.max_width, args.cjk_width) * args.lines, args.max_dur) + dnotes + notes + tnotes + snotes
 
     write_srt(cues, out / f"{stem} 字幕.srt", args.snap_gap)
+    if ext not in (".srt", ".sbv", ".vtt"):            # 原文與工具字幕自動存進原文庫，之後人工版就能對回來
+        poe_archive.archive(stem, src if ext == ".json" else out / f"{stem} 原文.json",
+                            out / f"{stem} 字幕.srt", sp if script else None)
     write_review(out / f"{stem} 字幕.review.txt", auto_log, flags, issues, stem)
     print(f"完成：{len(cues)} 句字幕，自動替換 {len(auto_log)} 處，待確認 {len(flags) + len(issues)} 項。")
     print(f"輸出資料夾：{out.resolve()}")
