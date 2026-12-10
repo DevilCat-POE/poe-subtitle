@@ -29,9 +29,10 @@ import sys
 import tempfile
 from pathlib import Path
 import poe_archive
+import poe_proof
 import poe_script
 
-VERSION = "0.1.50"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
+VERSION = "0.1.51"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
 
 CJK = r"一-鿿"
 CJK_RE = re.compile(f"[{CJK}]")
@@ -898,7 +899,7 @@ def drop_tail_hallucination(cues, gap=15.0, maxn=3):
     return cues, []
 
 
-def write_review(path, auto_log, flags, issues, title):
+def write_review(path, auto_log, flags, issues, title, ai=None):
     with open(path, "w", encoding="utf-8-sig") as f:
         f.write(f"# {title} 校正報告\n\n")
         f.write(f"## 一、已自動替換（{len(auto_log)} 處）\n")
@@ -908,6 +909,14 @@ def write_review(path, auto_log, flags, issues, title):
         f.write(f"\n## 二、請聽原音確認（{len(rest)} 項）\n")
         for t, kind, msg in rest:
             f.write(f"[{fmt_mmss(t)}] {kind}：{msg}\n")
+        if ai is not None:
+            applied, suggested = ai
+            f.write(f"\n## 三、AI 校對已修正（{len(applied)} 句，建議掃過一遍）\n")
+            for t, old, new, why in sorted(applied):
+                f.write(f"[{fmt_mmss(t)}] {old} → {new}" + (f"（{why}）" if why else "") + "\n")
+            f.write(f"\n## 四、AI 建議但沒有套用（{len(suggested)} 句，請自己判斷）\n")
+            for t, old, new, why in sorted(suggested):
+                f.write(f"[{fmt_mmss(t)}] {old} → {new}" + (f"（{why}）" if why else "") + "\n")
 
 
 # ───────────────────────── 辨識 ─────────────────────────
@@ -1103,6 +1112,8 @@ def main(argv=None):
     ap.add_argument("--script", default=None, help="講稿 txt：斷句不變，聽錯的字換成講稿寫法（預設自動找影片旁的「<檔名>.txt」或「<檔名> 講稿.txt」）")
     ap.add_argument("--no-script", action="store_true", help="就算有講稿也不要套用")
     ap.add_argument("--no-pack", action="store_true", help="丟 SRT 進來時不要產生學習包")
+    ap.add_argument("--ai-proof", action="store_true", help="AI 校對：用翻譯同一組 AI 金鑰抓剩下的錯字")
+    ap.add_argument("--ai-provider", default="", help="AI 校對用哪家（deepseek／gemini／openai／claude），預設跟翻譯一樣")
     args = ap.parse_args(argv)
     print('字幕工具 v' + VERSION)
 
@@ -1167,11 +1178,14 @@ def main(argv=None):
         cues, tnotes = drop_tail_hallucination(cues)
         issues = check_cues(cues, max(args.max_width, args.cjk_width) * args.lines, args.max_dur) + dnotes + notes + tnotes + snotes
 
+    ai = None
+    if args.ai_proof:                                    # AI 校對：抓詞庫沒抓到的錯字
+        ai = poe_proof.proofread(cues, args.vocab, script, args.ai_provider or None)
     write_srt(cues, out / f"{stem} 字幕.srt", args.snap_gap)
     if ext not in (".srt", ".sbv", ".vtt"):            # 原文與工具字幕自動存進原文庫，之後人工版就能對回來
         poe_archive.archive(stem, src if ext == ".json" else out / f"{stem} 原文.json",
                             out / f"{stem} 字幕.srt", sp if script else None)
-    write_review(out / f"{stem} 字幕.review.txt", auto_log, flags, issues, stem)
+    write_review(out / f"{stem} 字幕.review.txt", auto_log, flags, issues, stem, ai)
     print(f"完成：{len(cues)} 句字幕，自動替換 {len(auto_log)} 處，待確認 {len(flags) + len(issues)} 項。")
     print(f"輸出資料夾：{out.resolve()}")
 

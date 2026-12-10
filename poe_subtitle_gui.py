@@ -894,7 +894,8 @@ class App(_Root):
         self.text(x0, y, "提示　" + TIPS[self.tip_i % len(TIPS)], tags=("ui", "tiptext"), font="s", fill=CURRENCY, anchor="w")
         x = x1
         zname = dict(self.ZOOMS).get(self.z, "大")
-        items = [("aikey", "AI 金鑰", lambda e: self.edit_ai_key()),
+        items = [("proof", "AI 校對：" + ("開" if self.cfg.get("ai_proof", True) else "關"), self.toggle_proof),
+                 ("aikey", "AI 金鑰", lambda e: self.edit_ai_key()),
                  ("zoom", "字體：" + zname, self.cycle_zoom),
                  ("issue", "回報問題", lambda e: webbrowser.open(updater.ISSUES_URL)),
                  ("gh", "GitHub", lambda e: webbrowser.open(updater.REPO_URL)),
@@ -1076,6 +1077,12 @@ class App(_Root):
             m.tk_popup(e.x_root, e.y_root)
         finally:
             m.grab_release()
+
+    def toggle_proof(self, *_):
+        on = not self.cfg.get("ai_proof", True)
+        self.set_cfg(ai_proof=on)
+        if on and not self._ai_ready():
+            self.say("（AI 校對需要 AI 金鑰，跟翻譯共用；點下方「AI 金鑰」設定）\n", "warn")
 
     def toggle_auto(self, *_):
         self.set_cfg(auto_update=not self.cfg.get("auto_update", True))
@@ -1355,6 +1362,8 @@ class App(_Root):
         argv = [str(py), "-u", str(BASE / "poe_subtitle.py"), str(media), "--vocab", vocab, "--out-dir", out,
                 "--game", c["game"], "--model", c["model"], "--lang", c["lang"],
                 "--offset", f"{c['offset']:.2f}", "--cjk-width", str(int(c["cjk_width"]))]
+        if c.get("ai_proof", True) and self._ai_ready():
+            argv.append("--ai-proof")                    # 有設定 AI 金鑰才會跑，沒有就照舊
         env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
         try:
             self.proc = subprocess.Popen(argv, cwd=str(BASE), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -1399,6 +1408,11 @@ class App(_Root):
                 a, b = int(m.group(1)), max(1, int(m.group(2)))
                 st.update(total=float(b), frac=min(0.99, 0.02 + 0.97 * a / b), stage="AI 翻譯中",
                           detail=f"已翻譯 {a} / {b} 句")
+                continue
+            m = re.search(r"AI 校對進度 (\d+)/(\d+)", ln)
+            if m:
+                a, b = int(m.group(1)), max(1, int(m.group(2)))
+                st.update(frac=max(st.get("frac") or 0, 0.97), stage="AI 校對中", detail=f"已校對 {a} / {b} 批")
                 continue
             m = re.search(r"完成：翻譯 (\d+) 句字幕，待確認 (\d+) 項", ln)
             if m:
