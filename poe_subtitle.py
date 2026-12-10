@@ -32,7 +32,7 @@ import poe_archive
 import poe_proof
 import poe_script
 
-VERSION = "0.1.52"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
+VERSION = "0.1.53"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
 
 CJK = r"一-鿿"
 CJK_RE = re.compile(f"[{CJK}]")
@@ -158,7 +158,14 @@ def words_to_units(words):
             pos += len(t)
             b = s + (e - s) * pos / total
             units.append([t, a, b, p])
-    return units
+    # 「1.」「0」被辨識成兩個詞時（中間常有停頓），合回「1.0」，避免斷句切成「很蠢1 / 0根本」
+    out = []
+    for u in units:
+        if out and re.fullmatch(r"\d+\.", out[-1][0]) and re.match(r"\d", u[0]):
+            out[-1] = [out[-1][0] + u[0], out[-1][1], u[2], min(out[-1][3], u[3])]
+        else:
+            out.append(u)
+    return out
 
 
 def to_traditional(units, converter):

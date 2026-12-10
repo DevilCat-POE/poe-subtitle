@@ -28,7 +28,11 @@ SYSTEM = """你是《流亡黯道》（Path of Exile 1／2）繁體中文遊戲�
 - 參考「遊戲術語」清單：句子裡讀音接近清單裡的詞、而且文意是在講遊戲時，改成清單的寫法。
 - 有「講稿」時：講稿是他預先寫好的內容，可用來判斷聽錯的字；但他實際多講或少講的字以字幕為準，不要把講稿的句子搬進來。
 
+- 同一個聽錯的詞如果在好幾句出現，每一句都要改。
+- 他常用口語暱稱，這些是對的，不要改：冰噴（永凍弩箭的暱稱）、十字弩、點傷、開荒、拓荒、刷圖、打王。
+
 絕對不要：
+- 把一個正確的遊戲術語換成另一個術語（例：冰噴彈藥 不要改成 冰雹彈藥，那是不同的技能）；只有讀音很接近、而且原本那個詞根本不是術語時才改。
 - 改寫、潤飾、換成同義詞、調整語序、補字或刪字（口語的「對」「呃」「然後」「就是」是真的有講，保留）。
 - 加標點符號，或改動字和字之間的空格。
 - 合併或拆開句子；每一句獨立修正。
@@ -149,6 +153,40 @@ def _norm(t):
     return re.sub(r"\s+", "", t)
 
 
+def _swaps(old, new):
+    """被換掉的片段，連同前後字組成至少 3 字的「錯字→正字」配對（單字差異如 動→凍 也能找到 永動弩→永凍弩）。"""
+    a, b = _norm(old), _norm(new)
+    out = []
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if tag == "equal" or i2 == i1:
+            continue
+        for l, r in ((2, 0), (1, 1), (0, 2)):
+            if i1 - l < 0 or i2 + r > len(a) or j1 - l < 0 or j2 + r > len(b):
+                continue
+            x, y = a[i1 - l:i2 + r], b[j1 - l:j2 + r]
+            if len(x) >= 3:
+                out.append((x, y))
+    return out
+
+
+def touches_term(old, new, terms):
+    """AI 把原句裡「本來就是正確術語」的詞改掉了嗎？（例：冰噴→冰雹）"""
+    a = _norm(old)
+    known = terms.core | set(terms.terms)
+    sm = difflib.SequenceMatcher(None, a, _norm(new), autojunk=False)
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag == "equal" or i2 == i1:
+            continue
+        for t in known:
+            if len(t) >= 2 and t in a:
+                k = a.find(t)
+                while k != -1:
+                    if k < i2 and i1 < k + len(t):        # 改動碰到這個術語
+                        return t
+                    k = a.find(t, k + 1)
+    return None
+
+
 def judge(old, new):
     """程式把關：像改寫的就不自動套用。回傳 (能不能自動套用, 原因)。"""
     a, b = _norm(old), _norm(new)
@@ -217,6 +255,9 @@ def proofread(cues, vocab, script_lines=None, provider=None, progress=print, cal
                     ok, reason = judge(old, new)
                     if reason == "沒有變":
                         continue
+                    hit = touches_term(old, new, terms) if ok else None
+                    if hit:
+                        ok, reason = False, f"原句的「{hit}」本來就是正確用語，AI 想改掉它"
                     if ok and sure:
                         cues[i]["text"] = new
                         applied.append((cues[i]["start"], old, new, why))
@@ -224,5 +265,20 @@ def proofread(cues, vocab, script_lines=None, provider=None, progress=print, cal
                         suggested.append((cues[i]["start"], old, new, why or reason or "AI 沒把握"))
     except RuntimeError as e:
         progress(f"提醒：AI 校對沒有完成（{e}），字幕照常產生。")
+    # 同一個錯字：AI 在某句改了，其他句也有同樣的錯字就一起改（AI 分批看，常常只改到一部分）
+    pairs = {}
+    for _, old, new, _w in applied:
+        for a, b in _swaps(old, new):
+            if b and a not in terms.core and a not in terms.terms:
+                pairs[a] = b
+    for i, c in enumerate(cues):
+        t = c["text"]
+        n = t
+        for a, b in pairs.items():
+            if a in n.replace(" ", ""):
+                n = re.sub(r"\s*".join(map(re.escape, a)), b, n)
+        if n != t:
+            c["text"] = n
+            applied.append((c["start"], t, n, "同一個錯字，跟其他句一起改"))
     progress(f"AI 校對完成：自動修正 {len(applied)} 句，建議 {len(suggested)} 句（請看報告）")
     return applied, suggested
