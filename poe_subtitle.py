@@ -32,7 +32,7 @@ import poe_archive
 import poe_proof
 import poe_script
 
-VERSION = "0.1.56"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
+VERSION = "0.1.57"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
 
 CJK = r"一-鿿"
 CJK_RE = re.compile(f"[{CJK}]")
@@ -685,6 +685,12 @@ def fmt_mmss(t):
     return f"{t // 60:02}:{t % 60:02}"
 
 
+def video_folder_name(stem):
+    """影片的資料夾名稱：去掉「 字幕」「 原文」等尾巴，並換掉 Windows 不能用的字元。"""
+    name = re.sub(r"\s*(原文|字幕|英文|中英雙語|人工|校正)$", "", stem).strip()
+    return re.sub(r'[\\/:*?"<>|]', "_", name).rstrip(" .") or "未命名"
+
+
 def snap_gaps(cues, gap=0.2):
     """字幕之間的空隙小於 gap 秒（或重疊）時，讓上一句直接接到下一句前 1 毫秒，時間軸貼合不閃爍。
     例：00:11:45,660 → 下一句 00:11:45,680，上一句結尾改成 00:11:45,679。"""
@@ -1118,6 +1124,7 @@ def main(argv=None):
     ap.add_argument("--lines", type=int, default=1, choices=[1, 2], help="每句字幕行數（預設 1，與剪映相同）")
     ap.add_argument("--script", default=None, help="講稿 txt：斷句不變，聽錯的字換成講稿寫法（預設自動找影片旁的「<檔名>.txt」或「<檔名> 講稿.txt」）")
     ap.add_argument("--no-script", action="store_true", help="就算有講稿也不要套用")
+    ap.add_argument("--flat", action="store_true", help="不要替每支影片建資料夾，全部直接放在輸出資料夾")
     ap.add_argument("--no-pack", action="store_true", help="丟 SRT 進來時不要產生學習包")
     ap.add_argument("--ai-proof", action="store_true", help="AI 校對：用翻譯同一組 AI 金鑰抓剩下的錯字")
     ap.add_argument("--ai-provider", default="", help="AI 校對用哪家（deepseek／gemini／openai／claude），預設跟翻譯一樣")
@@ -1126,8 +1133,14 @@ def main(argv=None):
 
     src = Path(args.input)
     out = Path(args.out_dir)
-    out.mkdir(parents=True, exist_ok=True)
     stem = src.stem.replace(" 原文", "")
+    if not args.flat:                                   # 每支影片一個資料夾，字幕輸出\<影片名>\
+        folder = video_folder_name(stem)
+        if src.parent.name == folder:                   # 本來就在自己的資料夾裡（重跑原文.json、校正 SRT）
+            out = src.parent
+        elif out.name != folder:
+            out = out / folder
+    out.mkdir(parents=True, exist_ok=True)
     vocab = Vocab(args.vocab, args.game)
     _PROTECT.update(vocab.protect)
     _PROTECT.update(v[0] for v in vocab.auto.values() if re.fullmatch(f"[{CJK}]{{2,8}}", v[0]))

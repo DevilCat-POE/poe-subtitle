@@ -78,6 +78,44 @@ def find_match(srt_text, exclude=None):
     return (best, score) if score >= 0.5 else (None, score)
 
 
+def _srt_plain(path):
+    try:
+        s = Path(path).read_text(encoding="utf-8-sig").replace("\r", "")
+    except Exception:                            # noqa: BLE001
+        return ""
+    out = []
+    for blk in re.split(r"\n\s*\n", s.strip()):
+        lines = blk.split("\n")
+        k = next((i for i, x in enumerate(lines) if "-->" in x), None)
+        if k is not None:
+            out.append("".join(lines[k + 1:]))
+    return re.sub(r"\s", "", "".join(out))
+
+
+def diff_summary(tool_srt, manual_srt):
+    """工具原始字幕 vs 人工版：列出每一處改動（含前後文、出現次數），給 Claude 快速學規則用。"""
+    import collections
+    import difflib
+    a, b = _srt_plain(tool_srt), _srt_plain(manual_srt)
+    if not a or not b:
+        return ""
+    sm = difflib.SequenceMatcher(None, a, b, autojunk=False)
+    changes = collections.OrderedDict()
+    total = 0
+    for op, i1, i2, j1, j2 in sm.get_opcodes():
+        if op == "equal":
+            continue
+        total += max(i2 - i1, j2 - j1)
+        key = (a[i1:i2], b[j1:j2])
+        if key not in changes:
+            changes[key] = [0, f"{a[max(0, i1 - 6):i1]}[{a[i1:i2]}→{b[j1:j2]}]{a[i2:i2 + 6]}"]
+        changes[key][0] += 1
+    lines = [f"與工具原始字幕不同：{total} 字，{len(changes)} 種改動，相似度 {sm.ratio():.3f}", ""]
+    for (_, _), (n, ctx) in sorted(changes.items(), key=lambda kv: -kv[1][0]):
+        lines.append(f"{n}×  {ctx}")
+    return "\n".join(lines) + "\n"
+
+
 def make_pack(manual_srt, srt_text, out_dir, script_path=None, version=""):
     """人工改好的 SRT → 學習包 zip。找不到原文就回傳 None。"""
     d, score = find_match(srt_text)
@@ -91,6 +129,10 @@ def make_pack(manual_srt, srt_text, out_dir, script_path=None, version=""):
                 z.write(d / name, name)
         if script_path and Path(script_path).exists() and not (d / "講稿.txt").exists():
             z.write(script_path, "講稿.txt")
+        if (d / "工具原始字幕.srt").exists():
+            summ = diff_summary(d / "工具原始字幕.srt", manual_srt)
+            if summ:
+                z.writestr("校正差異.txt", summ)
         z.writestr("說明.txt", f"影片：{d.name}\n原文吻合度：{score:.0%}\n字幕工具 v{version}\n"
                                f"產生時間：{time.strftime('%Y-%m-%d %H:%M')}\n")
     return out, score

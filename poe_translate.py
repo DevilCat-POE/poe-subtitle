@@ -357,9 +357,15 @@ def main():
         if note:
             notes.append(c)
 
-    out = Path(args.out_dir) if args.out_dir else src.parent / "字幕輸出"
-    out.mkdir(parents=True, exist_ok=True)
     stem = re.sub(r"\s*(字幕|繁中|中文)$", "", src.stem)
+    folder = re.sub(r'[\\/:*?"<>|]', "_", stem).rstrip(" .") or "未命名"
+    if src.parent.name == folder:                       # 字幕已經在自己的影片資料夾裡 → 英文就放旁邊
+        out = src.parent
+    else:
+        out = Path(args.out_dir) if args.out_dir else src.parent / "字幕輸出"
+        if out.name != folder:
+            out = out / folder
+    out.mkdir(parents=True, exist_ok=True)
     en_path = out / f"{stem} 英文.srt"
     write_srt(en_path, cues, lambda c: wrap_en(c["en"]))
     if not args.no_bilingual:
