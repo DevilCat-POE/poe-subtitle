@@ -32,7 +32,7 @@ import poe_archive
 import poe_proof
 import poe_script
 
-VERSION = "0.1.58"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
+VERSION = "0.1.59"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
 
 CJK = r"一-鿿"
 CJK_RE = re.compile(f"[{CJK}]")
@@ -991,7 +991,7 @@ def _supported(fn, kw):
         return kw
 
 
-def _transcribe_pass(model, audio, args, prompt, lang, strict=False, offset=0.0, verbose=True):
+def _transcribe_pass(model, audio, args, prompt, lang, strict=False, offset=0.0, verbose=True, loose=False):
     kw = dict(language=lang, task="transcribe", beam_size=args.beam, best_of=5, word_timestamps=True,
               vad_filter=not strict,
               vad_parameters={"threshold": 0.4, "min_silence_duration_ms": 700, "speech_pad_ms": 500, "max_speech_duration_s": 30},
@@ -1002,6 +1002,9 @@ def _transcribe_pass(model, audio, args, prompt, lang, strict=False, offset=0.0,
               repetition_penalty=1.3 if strict else 1.05, hallucination_silence_threshold=2.0)
     if strict:
         kw["no_repeat_ngram_size"] = 4
+    if loose:                              # 補辨識：不要因為「判成沒人說話」就整個 30 秒窗丟掉
+        kw["no_speech_threshold"] = None
+        kw["log_prob_threshold"] = None
     if lang is None:
         kw["multilingual"] = True          # 中英混雜：每一段各自判斷語言，不把英文硬翻成中文
     segs, _ = model.transcribe(audio, **_supported(model.transcribe, kw))
@@ -1027,6 +1030,48 @@ def _truncate(seg):
         words.append(w)
         acc += len(_norm(w["w"]))
     return {"s": seg["s"], "e": words[-1]["e"] if words else seg["e"], "t": keep, "words": words or seg["words"][:1]}
+
+
+GAP_START, GAP_MID = 5.0, 12.0      # 開頭超過 5 秒、中間超過 12 秒沒字 → 補辨識一次
+
+
+def _fill_gaps(model, audio, args, prompt, lang, final, dur):
+    """Whisper 偶爾把整個 30 秒窗判成「沒人說話」直接丟掉（片頭有音樂或音效時最常見，
+    曾經整個前 28 秒都沒字幕）。這裡找出開頭與中間的長空白，用寬鬆設定重辨一次，
+    只留下真的落在空白裡、可信度夠、沒有重複幻聽的句子。片尾不補（交給片尾幻聽刪除）。"""
+    if not final:
+        return final, []
+    gaps, prev = [], 0.0
+    for i, sg in enumerate(final):
+        if sg["s"] - prev >= (GAP_START if i == 0 else GAP_MID):
+            gaps.append((prev, sg["s"]))
+        prev = max(prev, sg["e"])
+    added, notes = [], []
+    for g0, g1 in gaps:
+        a, b = max(0.0, g0 - 0.5), min(dur, g1 + 0.5)
+        try:
+            got = _transcribe_pass(model, audio[int(a * SR):int(b * SR)], args, prompt, lang,
+                                   offset=a, verbose=False, loose=True)
+        except Exception as e:  # 補辨識失敗不影響原本的字幕
+            print(f"提醒：補辨識 {fmt_mmss(g0)} 失敗（{e}）", flush=True)
+            continue
+        keep = []
+        for r in got:
+            mid = (r["s"] + r["e"]) / 2
+            ps = [w["p"] for w in r["words"]]
+            if not (g0 <= mid <= g1) or not _norm(r["t"]) or _is_degenerate(r["t"]):
+                continue
+            if sum(ps) / max(1, len(ps)) < 0.45:          # 太沒把握的多半是音樂裡的幻聽
+                continue
+            keep.append(r)
+        if keep and not _has_run(keep):
+            added.extend(keep)
+            for r in keep:
+                print(f"[{fmt_mmss(r['s'])}] （補）{r['t']}", flush=True)
+            notes.append((g0, "空白已補辨識", f"{fmt_mmss(g0)}–{fmt_mmss(g1)} 原本整段沒有字幕，已重新辨識補上 {len(keep)} 句，請聽原音確認"))
+    if not added:
+        return final, notes
+    return sorted(final + added, key=lambda x: x["s"]), notes
 
 
 def _run_asr(audio, args, prompt, device, compute):
@@ -1058,6 +1103,8 @@ def _run_asr(audio, args, prompt, device, compute):
             final.append(first)
             notes.append((s0, "疑似幻聽", f"{fmt_mmss(s0)}–{fmt_mmss(e0)} 重辨後仍重複「{first['t'][:20]}」，只保留一句，請聽原音（可能是雜音或多人說話）"))
         i = j + 1
+    final, gnotes = _fill_gaps(model, audio, args, prompt, lang, final, dur)
+    notes.extend(gnotes)
     words, lines = [], []
     for sg in final:
         lines.append(f"[{fmt_mmss(sg['s'])}] {sg['t']}")
