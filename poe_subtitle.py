@@ -32,7 +32,7 @@ import poe_archive
 import poe_proof
 import poe_script
 
-VERSION = "0.1.59"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
+VERSION = "0.1.60"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
 
 CJK = r"一-鿿"
 CJK_RE = re.compile(f"[{CJK}]")
@@ -1002,7 +1002,8 @@ def _transcribe_pass(model, audio, args, prompt, lang, strict=False, offset=0.0,
               repetition_penalty=1.3 if strict else 1.05, hallucination_silence_threshold=2.0)
     if strict:
         kw["no_repeat_ngram_size"] = 4
-    if loose:                              # 補辨識：不要因為「判成沒人說話」就整個 30 秒窗丟掉
+    if loose:                              # 補辨識：VAD 會把蓋在音樂／音效下的人聲整段切掉，這裡關掉 VAD，
+        kw["vad_filter"] = False           # 也不要因為「判成沒人說話」就整個 30 秒窗丟掉
         kw["no_speech_threshold"] = None
         kw["log_prob_threshold"] = None
     if lang is None:
@@ -1033,6 +1034,8 @@ def _truncate(seg):
 
 
 GAP_START, GAP_MID = 5.0, 12.0      # 開頭超過 5 秒、中間超過 12 秒沒字 → 補辨識一次
+_GAP_HALLU = ("Amara", "字幕由", "字幕提供", "訂閱", "點贊", "點讚", "打賞", "謝謝觀看", "感謝觀看", "請不吝",
+              "明鏡", "下次見", "優優獨播")       # 關掉 VAD 辨識純音樂時最常冒出來的幻聽
 
 
 def _fill_gaps(model, audio, args, prompt, lang, final, dur):
@@ -1059,7 +1062,9 @@ def _fill_gaps(model, audio, args, prompt, lang, final, dur):
         for r in got:
             mid = (r["s"] + r["e"]) / 2
             ps = [w["p"] for w in r["words"]]
-            if not (g0 <= mid <= g1) or not _norm(r["t"]) or _is_degenerate(r["t"]):
+            if not (g0 <= mid and r["e"] <= g1 + 0.3) or not _norm(r["t"]) or _is_degenerate(r["t"]):
+                continue                                    # 跨進後面那句的不要（會跟原本的字重複）
+            if any(h in r["t"] for h in _GAP_HALLU):
                 continue
             if sum(ps) / max(1, len(ps)) < 0.45:          # 太沒把握的多半是音樂裡的幻聽
                 continue
@@ -1173,6 +1178,7 @@ def main(argv=None):
     ap.add_argument("--no-script", action="store_true", help="就算有講稿也不要套用")
     ap.add_argument("--flat", action="store_true", help="不要替每支影片建資料夾，全部直接放在輸出資料夾")
     ap.add_argument("--no-pack", action="store_true", help="丟 SRT 進來時不要產生學習包")
+    ap.add_argument("--pack-only", action="store_true", help="只產生學習包（人工改好的 SRT），不重新校正字幕")
     ap.add_argument("--ai-proof", action="store_true", help="AI 校對：用翻譯同一組 AI 金鑰抓剩下的錯字")
     ap.add_argument("--ai-provider", default="", help="AI 校對用哪家（deepseek／gemini／openai／claude），預設跟翻譯一樣")
     args = ap.parse_args(argv)
@@ -1204,12 +1210,18 @@ def main(argv=None):
 
     if ext in (".srt", ".sbv", ".vtt"):                 # 只校正既有字幕（SBV／VTT 也會轉成 SRT 輸出）
         cues = parse_srt(src)
-        if not args.no_pack:                            # 人工改好的字幕 → 從原文庫找原文，打包成學習包
+        if args.pack_only or not args.no_pack:          # 人工改好的字幕 → 從原文庫找原文，打包成學習包
             zp, score = poe_archive.make_pack(src, "".join(c["text"] for c in cues), out, sp, VERSION)
             if zp:
                 print(f"已產生學習包：{zp.name}（原文吻合 {score:.0%}），把這個 zip 丟給 Claude 就能學習你的修改。")
             else:
                 print("原文庫裡找不到這支影片的原文（只有用 v0.1.50 以後產生的字幕才會自動保存原文），不產生學習包。")
+            if args.pack_only:
+                if not zp:
+                    sys.exit(1)
+                print(f"完成：學習包 {zp.name}（原文吻合 {score:.0%}）")
+                print(f"學習包位置：{zp}")
+                return
         for c in cues:
             u = words_to_units([{"w": _fix_join(c["text"].replace("\n", " ")), "s": c["start"], "e": c["end"], "p": 1.0}])
             to_traditional(u, conv)

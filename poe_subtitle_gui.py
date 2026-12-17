@@ -573,10 +573,13 @@ class App(_Root):
         if st["busy"]:
             self.button("go", lx0, y, lx1, y + btnh, "■  停止辨識", self.cancel, kind="danger", font="go")
         elif st["kind"] == "srt":                  # SRT：校正錯字 或 翻成英文
-            mid = (lx0 + lx1) / 2
-            self.button("go", lx0, y, mid - 6, y + btnh, "校正錯字", self.start, kind="primary", font="go",
+            bw = (lx1 - lx0 - 24) / 3
+            b1, b2 = lx0 + bw, lx0 + 2 * bw + 12
+            self.button("go", lx0, y, b1, y + btnh, "校正錯字", self.start, kind="primary", font="go",
                         hint=("校正錯字", "用詞庫修正錯字、整理標點\n保留原本的時間軸與斷句"))
-            self.button("tr", mid + 6, y, lx1, y + btnh, "翻成英文", self.start_translate, kind="primary", font="go",
+            self.button("pack", b2 + 12, y, lx1, y + btnh, "產生學習包", self.start_pack, kind="primary", font="go",
+                        hint=("產生學習包", "你人工改好的字幕 → 學習包.zip\n把 zip 傳給 Claude，就能學你的修改\n（不會改動這份字幕）"))
+            self.button("tr", b1 + 12, y, b2, y + btnh, "翻成英文", self.start_translate, kind="primary", font="go",
                         hint=("翻成英文", "用 AI 把中文字幕翻成英文，時間軸不變\n會輸出：英文 SRT、中英雙語 SRT\n+需要 DeepSeek／Gemini／OpenAI／Claude 金鑰"))
         else:
             self.button("go", lx0, y, lx1, y + btnh, "開始產生字幕", self.start, kind="primary", font="go",
@@ -803,9 +806,13 @@ class App(_Root):
             return
         if st["result"]:
             n, fixed, todo = st["result"]
-            self.text(cx, y, "翻譯完成" if st.get("mode") == "translate" else "字幕完成", font="big", fill=UNIQUE)
+            mode = st.get("mode")
+            self.text(cx, y, {"translate": "翻譯完成", "pack": "學習包完成"}.get(mode, "字幕完成"), font="big", fill=UNIQUE)
             self.divider(x0 + 40, x1 - 40, y + 19, color=GOLD_DIM)
-            if st.get("mode") == "translate":
+            if mode == "pack":
+                mods = [(st.get("pack_name", "學習包.zip"), MAGIC), (f"原文吻合 {fixed}%", MAGIC),
+                        ("把這個 zip 傳給 Claude 就能學習", GEM)]
+            elif mode == "translate":
                 mods = [(f"翻譯 {n} 句英文字幕", MAGIC), ("另存一份中英雙語字幕", MAGIC),
                         (f"待你確認 {todo} 項" if todo else "沒有需要確認的地方", RARE if todo else GEM)]
             else:
@@ -816,9 +823,13 @@ class App(_Root):
             by = y1 - 44
             w = (x1 - x0 - 44) / 2
             self.button("openout", x0 + 16, by, x0 + 16 + w, by + 30, "開啟資料夾", lambda e: self.open_out(), font="b")
-            self.button("openrev", x1 - 16 - w, by, x1 - 16, by + 30, "看待確認清單", lambda e: self.open_review(),
-                        enabled=bool(st["out_path"]), font="b",
-                        hint=("待確認清單", "工具沒把握的詞、疑似重複或漏字的地方\n建議對照影片聽一下原音"))
+            if mode == "pack":
+                self.button("openrev", x1 - 16 - w, by, x1 - 16, by + 30, "開啟學習包", lambda e: self.open_review(),
+                            enabled=bool(st["out_path"]), font="b")
+            else:
+                self.button("openrev", x1 - 16 - w, by, x1 - 16, by + 30, "看待確認清單", lambda e: self.open_review(),
+                            enabled=bool(st["out_path"]), font="b",
+                            hint=("待確認清單", "工具沒把握的詞、疑似重複或漏字的地方\n建議對照影片聽一下原音"))
             return
         if st["busy"]:
             self.text(cx, y, st["stage"] or "處理中…", font="b", fill=GOLD)
@@ -1344,7 +1355,10 @@ class App(_Root):
                   fg=DIM, relief="flat", bd=0, padx=10, pady=6, font=self.f["s"], cursor="hand2").pack(side="right", padx=8)
 
     # ───────────── 執行 ─────────────
-    def start(self, *_):
+    def start_pack(self, *_):
+        self.start(pack=True)
+
+    def start(self, *_, pack=False):
         st = self.st
         if st["busy"] or not st["file"]:
             return
@@ -1362,7 +1376,11 @@ class App(_Root):
         argv = [str(py), "-u", str(BASE / "poe_subtitle.py"), str(media), "--vocab", vocab, "--out-dir", out,
                 "--game", c["game"], "--model", c["model"], "--lang", c["lang"],
                 "--offset", f"{c['offset']:.2f}", "--cjk-width", str(int(c["cjk_width"]))]
-        if c.get("ai_proof", True) and self._ai_ready():
+        if pack:
+            argv.append("--pack-only")                   # 只打包，不校正
+        elif st["kind"] == "srt":
+            argv.append("--no-pack")                     # 校正錯字不再順便產生學習包（改用「產生學習包」按鈕）
+        if not pack and c.get("ai_proof", True) and self._ai_ready():
             argv.append("--ai-proof")                    # 有設定 AI 金鑰才會跑，沒有就照舊
         env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
         try:
@@ -1372,8 +1390,8 @@ class App(_Root):
         except Exception as ex:
             return messagebox.showerror("無法啟動", str(ex))
         st.update(busy=True, result=None, error=None, cancelled=False, frac=0.0, total=None, t0=None, pos0=0.0,
-                  out_dir=out, out_path="", started=time.time(), mode="fix",
-                  stage="準備中…" if st["kind"] in ("video", "audio") else "校正中…",
+                  out_dir=out, out_path="", started=time.time(), mode="pack" if pack else "fix",
+                  stage="準備中…" if st["kind"] in ("video", "audio") else ("打包中…" if pack else "校正中…"),
                   detail="轉換音訊、載入辨識模型（第一次使用會下載約 3GB）" if st["kind"] in ("video", "audio") else "")
         self.say(f"\n── 開始處理：{media.name} ──\n", "head")
         threading.Thread(target=self._reader, args=(self.proc,), daemon=True).start()
@@ -1437,12 +1455,22 @@ class App(_Root):
                     det += f"　·　剩約 {fmt_time((st['total'] - pos) * el / done)}"
                 st["detail"] = det
                 continue
+            m = re.search(r"完成：學習包 (.+?)（原文吻合 (\d+)%）", ln)
+            if m:
+                st["result"] = (0, int(m.group(2)), 0)
+                st["pack_name"] = m.group(1)
+                continue
+            m = re.search(r"學習包位置：(.+)$", ln)
+            if m:
+                st["out_path"] = m.group(1).strip()
+                st["out_dir"] = str(Path(st["out_path"]).parent)
+                continue
             m = re.search(r"完成：(\d+) 句字幕，自動替換 (\d+) 處，待確認 (\d+) 項", ln)
             if m:
                 st["result"] = tuple(int(x) for x in m.groups())
                 continue
             m = re.search(r"輸出資料夾：(.+)$", ln)
-            if m:
+            if m and st.get("mode") != "pack":
                 st["out_dir"] = m.group(1).strip()
                 if st.get("mode") == "translate":
                     stem = re.sub(r"\s*(字幕|繁中|中文)$", "", Path(st["file"]).stem)
@@ -1452,6 +1480,18 @@ class App(_Root):
                     st["out_path"] = str(Path(st["out_dir"]) / f"{stem} 字幕.review.txt")
             if re.search(r"找不到|缺少|Error|錯誤|金鑰|餘額|連不上", ln):
                 st["last_err"] = ln.strip()
+
+    def done_sound(self):
+        """完成音：工具資料夾裡的「完成音.wav」（貓叫聲）；放不出來就用系統提示音。"""
+        wav = BASE / "完成音.wav"
+        try:
+            import winsound
+            if wav.exists():
+                winsound.PlaySound(str(wav), winsound.SND_FILENAME | winsound.SND_ASYNC)
+                return
+        except Exception:
+            pass
+        self.bell()
 
     def _finish(self, code):
         st = self.st
@@ -1464,7 +1504,7 @@ class App(_Root):
         elif code == 0 and st["result"]:
             st["frac"] = 1.0
             self.say(f"── 完成，共花了 {fmt_time(el)} ──\n", "done")
-            self.bell()
+            self.done_sound()
         else:
             msg = st.get("last_err") or f"程式結束代碼 {code}"
             if "ffmpeg" in msg:
