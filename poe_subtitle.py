@@ -32,7 +32,7 @@ import poe_archive
 import poe_proof
 import poe_script
 
-VERSION = "0.1.60"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
+VERSION = "0.1.61"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
 
 CJK = r"一-鿿"
 CJK_RE = re.compile(f"[{CJK}]")
@@ -726,7 +726,18 @@ def _fix_join(t):
     t = re.sub(r"(?<=\d) (?=[CDQcdq](?![A-Za-z]))", "", t)          # 2 C → 2C
     t = re.sub(r"(都|你|誰){2,}", r"\1", t)
     t = re.sub(r"([\u4e00-\u9fff]) ([\u4e00-\u9fff])", lambda m: m.group(1) + m.group(2) if (m.group(1) + m.group(2)) in _WORDS2 else m.group(0), t)   # 詞中間的空格拿掉                              # 都都都→都、你你→你
+    t = _NUM_RANGE_RE.sub(_num_range, t)                                # 一2D → 1 2D
     return t
+
+
+_CNUM = {"一": 1, "二": 2, "兩": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+# 「一兩D」「三四D」這種相鄰數字的範圍，Whisper 常寫成「一2D」「三4D」（中文數字黏英文數字）
+_NUM_RANGE_RE = re.compile(r"(?<![第\d十百千萬])([一二兩三四五六七八九]) ?(\d)(?!\d)(?= ?[A-Za-z%萬千個秒層倍級等])")
+
+
+def _num_range(m):
+    n, d = _CNUM[m.group(1)], int(m.group(2))
+    return f"{n} {d}" if d == n + 1 else m.group(0)
 
 
 _SBV_RE = re.compile(r"^\s*(\d+:\d{1,2}:\d{1,2}[.,]\d{1,3})\s*,\s*(\d+:\d{1,2}:\d{1,2}[.,]\d{1,3})\s*$")
