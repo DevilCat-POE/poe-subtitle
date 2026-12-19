@@ -1,6 +1,6 @@
 {
-  "version": "0.1.63",
-  "notes": "加入 1219 影片詞庫 26 條（聖光哀痛、輝耀、火焰同調、極速苦痛等）。",
+  "version": "0.1.64",
+  "notes": "宅小熊、POE Market ZH 的近音誤聽自動修正。",
   "obsolete": [
     "SubtitleAI_Studio.exe",
     "啟動字幕工具.bat",
