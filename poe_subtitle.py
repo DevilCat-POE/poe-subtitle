@@ -31,8 +31,12 @@ from pathlib import Path
 import poe_archive
 import poe_proof
 import poe_script
+try:
+    import poe_phonetic
+except Exception:                      # 讀音比對是加分功能，缺檔或缺套件就略過
+    poe_phonetic = None
 
-VERSION = "0.1.64"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
+VERSION = "0.1.65"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
 
 CJK = r"一-鿿"
 CJK_RE = re.compile(f"[{CJK}]")
@@ -131,6 +135,17 @@ class Vocab:
         except Exception:
             self.pinyin = None
 
+    def known_terms(self):
+        """讀音比對用的「確定是對的」名詞：官方詞條＋人工詞彙，再加上誤聽修正裡的正確寫法（純中文、≥3 字）。"""
+        ok = set(self.terms)
+        for z, _ in self.auto.values():
+            if re.fullmatch(f"[{CJK}]{{3,8}}", z):
+                ok.add(z)
+        for _, z, _ in self.flag:
+            if re.fullmatch(f"[{CJK}]{{3,8}}", z):
+                ok.add(z)
+        return ok
+
     def prompt(self, lang="auto", limit=40):
         """英文／自動模式用純英文提示（中文提示會讓 Whisper 把英文硬翻成中文）。"""
         if str(lang).lower() == "zh":
@@ -182,18 +197,46 @@ def apply_auto(units, vocab, log):
     if vocab.auto_re is None:
         return units
     text = "".join(u[0] for u in units)
+    matches = []
+    for m in vocab.auto_re.finditer(text):
+        right = vocab.auto[m.group(0).lower()][0]
+        if m.group(0) == right:          # 已經是正確寫法
+            continue
+        matches.append((m.start(), m.end(), right))
+    return _rewrite_units(units, text, matches, log)
+
+
+def apply_phonetic(units, pidx, log):
+    """讀音比對：把被聽成「讀音相同的一般詞」的遊戲名詞自動換回來（只處理有把握的；其餘見 find_phonetic_hints）。"""
+    if pidx is None or not pidx.strict:
+        return units
+    text = "".join(u[0] for u in units)
+    matches = [(a, b, term) for a, b, w, term, lv in pidx.scan(text) if lv == "auto"]
+    return _rewrite_units(units, text, matches, log)
+
+
+def find_phonetic_hints(text, timeat, pidx, existing=()):
+    """讀音相同但把握不夠的片段，只提示不修改。同一組「片段→名詞」只列一次。"""
+    if pidx is None or not pidx.strict:
+        return []
+    out, seen = [], set()
+    for a, b, w, term, lv in pidx.scan(text):
+        if lv != "hint" or (w, term) in seen or any(f"「{w}」" in e[2] for e in existing):
+            continue
+        seen.add((w, term))
+        out.append((timeat(a), "疑似遊戲名詞", f"{w} → {term}？"))
+    return out
+
+
+def _rewrite_units(units, text, matches, log):
     offs = [0]
     for u in units:
         offs.append(offs[-1] + len(u[0]))
     groups = []                       # [起始單位, 結束單位, [(a, b, 正確寫法), ...]]
-    for m in vocab.auto_re.finditer(text):
-        a, b = m.span()
+    for a, b, right in matches:
         i0 = next(i for i in range(len(units)) if offs[i + 1] > a)
         i1 = next(i for i in range(len(units)) if offs[i + 1] >= b)
-        right = vocab.auto[m.group(0).lower()][0]
-        if m.group(0) == right:          # 已經是正確寫法
-            continue
-        log.append((units[i0][1], m.group(0), right))
+        log.append((units[i0][1], text[a:b], right))
         if groups and i0 <= groups[-1][1]:
             groups[-1][1] = max(groups[-1][1], i1)
             groups[-1][2].append((a, b, right))
@@ -1186,6 +1229,7 @@ def main(argv=None):
     ap.add_argument("--cjk-width", type=int, default=16, help="含中文的句子每行字數上限（預設 16；依使用者親手字幕：平均約 10 字、九成在 15 字內）")
     ap.add_argument("--lines", type=int, default=1, choices=[1, 2], help="每句字幕行數（預設 1，與剪映相同）")
     ap.add_argument("--script", default=None, help="講稿 txt：斷句不變，聽錯的字換成講稿寫法（預設自動找影片旁的「<檔名>.txt」或「<檔名> 講稿.txt」）")
+    ap.add_argument("--no-phonetic", action="store_true", help="關閉讀音比對（不要自動抓「讀音相同的一般詞」）")
     ap.add_argument("--no-script", action="store_true", help="就算有講稿也不要套用")
     ap.add_argument("--flat", action="store_true", help="不要替每支影片建資料夾，全部直接放在輸出資料夾")
     ap.add_argument("--no-pack", action="store_true", help="丟 SRT 進來時不要產生學習包")
@@ -1209,6 +1253,12 @@ def main(argv=None):
     _PROTECT.update(vocab.protect)
     _PROTECT.update(v[0] for v in vocab.auto.values() if re.fullmatch(f"[{CJK}]{{2,8}}", v[0]))
     conv = get_converter()
+    pidx = None
+    if not args.no_phonetic:
+        if poe_phonetic is not None and poe_phonetic.AVAILABLE:
+            pidx = poe_phonetic.PhoneticIndex(vocab.known_terms())
+        else:
+            print("（提醒：沒有安裝 pypinyin，已略過讀音比對。可執行 pip install pypinyin jieba）")
     auto_log, flags = [], []
     ext = src.suffix.lower()
     script, sp = None, None
@@ -1237,8 +1287,10 @@ def main(argv=None):
             u = words_to_units([{"w": _fix_join(c["text"].replace("\n", " ")), "s": c["start"], "e": c["end"], "p": 1.0}])
             to_traditional(u, conv)
             u = apply_auto(u, vocab, auto_log)
+            u = apply_phonetic(u, pidx, auto_log)
             c["text"] = wrap_plain("".join(x[0] for x in u), args.max_width) if args.lines > 1 else " ".join("".join(x[0] for x in u).split())
             flags += find_flags(c["text"], lambda i, c=c: c["start"], vocab)
+            flags += find_phonetic_hints(c["text"], lambda i, c=c: c["start"], pidx, flags)
         cues, dnotes = dedupe_cues(cues, args.max_width if args.lines > 1 else 1000)
         cues, tnotes = drop_tail_hallucination(cues)
         if script:
@@ -1256,9 +1308,11 @@ def main(argv=None):
         units = words_to_units(words)
         to_traditional(units, conv)
         units = apply_auto(units, vocab, auto_log)
+        units = apply_phonetic(units, pidx, auto_log)
         chars = units_to_chars(units)
         text = "".join(c[0] for c in chars)
         flags = find_flags(text, lambda i: chars[min(i, len(chars) - 1)][1], vocab)
+        flags += find_phonetic_hints(text, lambda i: chars[min(i, len(chars) - 1)][1], pidx, flags)
         cues = build_cues(chars, args.max_width, args.max_dur, args.gap, args.lines, args.cjk_width, offset=args.offset)
         if script:
             cues = poe_script.apply_script(cues, script, snotes)

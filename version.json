@@ -1,6 +1,6 @@
 {
-  "version": "0.1.64",
-  "notes": "宅小熊、POE Market ZH 的近音誤聽自動修正。",
+  "version": "0.1.65",
+  "notes": "新增「讀音比對」：自動抓被聽成讀音相同一般詞的遊戲名詞。",
   "obsolete": [
     "SubtitleAI_Studio.exe",
     "啟動字幕工具.bat",
