@@ -1,6 +1,6 @@
 {
-  "version": "0.1.65",
-  "notes": "新增「讀音比對」：自動抓被聽成讀音相同一般詞的遊戲名詞。",
+  "version": "0.1.66",
+  "notes": "加入 1222 點金GO賺大錢影片詞庫 23 條（重骰、山地、藏身處、Juicy 策略等）。",
   "obsolete": [
     "SubtitleAI_Studio.exe",
     "啟動字幕工具.bat",
