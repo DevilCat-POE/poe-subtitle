@@ -114,7 +114,10 @@ AUDIO_EXT = {".mp3", ".wav", ".m4a", ".flac", ".aac", ".ogg"}
 SUB_EXT = {".srt", ".sbv", ".vtt"}                 # SBV＝YouTube Studio 下載的字幕
 MEDIA_EXT = VIDEO_EXT | AUDIO_EXT | SUB_EXT | {".json"}
 
+KW_HINT = "例：囚神杵、侍從、鬃豬（可留空）"
+
 TIPS = [
+    "這支影片一直提到的名詞，先填進「本片關鍵字」，聽錯會少很多。",
     "字幕比聲音早出現？把「字幕延後」調大一點；太晚就調小。",
     "專有名詞老是被聽錯？加進「個人詞庫」，下次會自動修正。",
     "把 SRT 丟進來只會做錯字校正，不會重新辨識，幾秒就好。",
@@ -211,6 +214,7 @@ class App(_Root):
         self.cv = tk.Canvas(self, bg=BG, highlightthickness=0, bd=0)
         self.cv.pack(fill="both", expand=True)
         self._make_log()
+        self._make_keywords()
         self.after(10, self._dark_titlebar)
 
         if HAS_DND:
@@ -559,15 +563,18 @@ class App(_Root):
             top += 52
         split = max(520, W * 0.6)
         lx0, lx1, rx0, rx1 = P, split - 8, split + 8, W - P
-        compact = H < 800                       # 小螢幕或 150% 縮放：紀錄區移到右邊
+        nrows = 7 if st["file"] else 6          # 選好檔案後多一列「本片關鍵字」
+        compact = H < (800 if nrows == 6 else 840)   # 小螢幕或 150% 縮放：紀錄區移到右邊
         avail = H - top - 34
         fileh = 162 if avail > 560 else 134
         btnh = 54 if avail > 560 else 46
-        rowh = 38 if not compact else max(30, min(38, (avail - fileh - 14 - 48 - 14 - btnh) / 6))
+        if nrows == 7 and avail < 500:          # 很矮的畫面：檔案卡和列距收緊一點，按鈕才不會掉出去
+            fileh = 124
+        rowh = 38 if not compact else max(30 if nrows == 6 else 28, min(38, (avail - fileh - 14 - 48 - 14 - btnh) / nrows))
         y = top
         self._draw_file_card(lx0, y, lx1, y + fileh)
         y += fileh + 14
-        rows_h = 34 + 6 * rowh + 14
+        rows_h = 34 + nrows * rowh + 14
         self._draw_settings(lx0, y, lx1, y + rows_h, rowh)
         y += rows_h + 14
         if st["busy"]:
@@ -735,11 +742,23 @@ class App(_Root):
                 "遊戲術語、常見錯字對照表\n同資料夾的「…術語補充.csv」也會一起讀取\n+你的個人詞庫也會自動套用")),
         ]
         dis = self.st["busy"]
+        show_kw = bool(self.st["file"])
+        if show_kw:
+            rows.insert(0, ("kw", "本片關鍵字", "", ("本片關鍵字",
+                "這支影片一直提到的遊戲名詞，用頓號或逗號分開\n辨識時會先提示，讀音接近的字會直接改成它\n+影片旁有講稿時，也會自動從講稿抓")))
+        else:
+            self.cv.itemconfigure(self.kw_win, state="hidden")
         for i, (key, lab, val, hint) in enumerate(rows):
             y = y0 + 34 + 12 + i * rowh + (rowh - 38) / 2
             cy = y + 14
             self.link("lab_" + key, label_x, cy, lab, lambda e: None, color=TEXT, hover=GOLD_HI, font="n", hint=hint)
-            if key in ("offset", "cjk"):
+            if key == "kw":
+                self.rect(val_x0, y, val_x1, y + 28, fill="#0a0907", outline=GOLD_DIM)
+                self.cv.coords(self.kw_win, (val_x0 + 2) * self.s, (y + 2) * self.s)
+                self.cv.itemconfigure(self.kw_win, state="normal", width=max(10, (val_x1 - val_x0 - 4) * self.s),
+                                      height=max(10, 24 * self.s))
+                self.kw_entry.configure(state="disabled" if dis else "normal")
+            elif key in ("offset", "cjk"):
                 bx = val_x0
                 self.button(key + "_m", bx, y, bx + 32, y + 28, "−", lambda e, k=key: self.step(k, -1), enabled=not dis, font="b")
                 self.rect(bx + 38, y, bx + 148, y + 28, fill="#0f0d0a", outline=EDGE)
@@ -919,6 +938,44 @@ class App(_Root):
             self.link("f_" + key, x, y, lab, cmd, anchor="e")
             x -= self.tw(lab, "s")
 
+    # ───────────── 本片關鍵字 ─────────────
+    def _make_keywords(self):
+        self.kw_entry = tk.Entry(self, bg="#0a0907", fg=DIM, insertbackground=GOLD, relief="flat", bd=0,
+                                 font=self.f["n"], highlightthickness=0, disabledbackground="#0a0907",
+                                 disabledforeground=FAINT, selectbackground="#4a3a22", selectforeground="#ffffff")
+        self.kw_hint = False                    # 目前框裡顯示的是不是灰色提示文字
+        self._kw_placeholder()
+        self.kw_entry.bind("<FocusIn>", self._kw_focus_in)
+        self.kw_entry.bind("<FocusOut>", self._kw_focus_out)
+        # 在框裡按 Enter 只代表「打完了」，不要直接開始辨識
+        self.kw_entry.bind("<Return>", lambda e: (self.cv.focus_set(), "break")[1])
+        self.kw_win = self.cv.create_window(0, 0, window=self.kw_entry, anchor="nw", tags="kwwin", state="hidden")
+
+    def _kw_placeholder(self):
+        self.kw_entry.delete(0, "end")
+        self.kw_entry.insert(0, KW_HINT)
+        self.kw_entry.configure(fg=DIM)
+        self.kw_hint = True
+
+    def _kw_focus_in(self, *_):
+        if self.kw_hint and not self.st["busy"]:
+            self.kw_entry.delete(0, "end")
+            self.kw_entry.configure(fg=TEXT)
+            self.kw_hint = False
+
+    def _kw_focus_out(self, *_):
+        if not self.kw_hint and not self.kw_entry.get().strip() and not self.st["busy"]:
+            self._kw_placeholder()
+
+    def _kw_reset(self):
+        """換影片時清空（關鍵字是每支片各自的，不記住）。"""
+        self.kw_entry.configure(state="normal")
+        self.cv.focus_set()
+        self._kw_placeholder()
+
+    def keywords(self):
+        return "" if self.kw_hint else self.kw_entry.get().strip()
+
     # ───────────── 記錄區 ─────────────
     def _make_log(self):
         self.log = tk.Text(self, bg="#0a0907", fg=TEXT, insertbackground=GOLD, relief="flat", bd=0, wrap="word",
@@ -1008,6 +1065,8 @@ class App(_Root):
             size = path.stat().st_size
         except OSError:
             size = 0
+        if str(path) != self.st["file"]:
+            self._kw_reset()
         self.st.update(file=str(path), kind=kind, size=size, dur=None, result=None, error=None, out_path="",
                        out_dir=str(path.parent / "字幕輸出"))
         self.render()
@@ -1024,6 +1083,7 @@ class App(_Root):
             pass
 
     def clear_file(self):
+        self._kw_reset()
         self.st.update(file=None, kind="", result=None, error=None)
         self.render()
 
@@ -1376,6 +1436,8 @@ class App(_Root):
         argv = [str(py), "-u", str(BASE / "poe_subtitle.py"), str(media), "--vocab", vocab, "--out-dir", out,
                 "--game", c["game"], "--model", c["model"], "--lang", c["lang"],
                 "--offset", f"{c['offset']:.2f}", "--cjk-width", str(int(c["cjk_width"]))]
+        if not pack and self.keywords():
+            argv.append("--keywords=" + self.keywords())  # 用 = 接，開頭是「-」也不會被誤認成參數
         if pack:
             argv.append("--pack-only")                   # 只打包，不校正
         elif st["kind"] == "srt":

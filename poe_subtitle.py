@@ -36,7 +36,7 @@ try:
 except Exception:                      # 讀音比對是加分功能，缺檔或缺套件就略過
     poe_phonetic = None
 
-VERSION = "0.1.67"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
+VERSION = "0.1.68"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
 
 CJK = r"一-鿿"
 CJK_RE = re.compile(f"[{CJK}]")
@@ -83,6 +83,7 @@ class Vocab:
         self.prompt_terms = []  # 給 Whisper 的提示詞（中文）
         self.prompt_en = []     # 給 Whisper 的提示詞（英文專名）
         self.protect = set()    # 斷句時不拆開的詞庫詞
+        self.nouns = set()      # 遊戲名詞（講稿自動抓關鍵字用）：詞條＋分類是「名稱」的誤聽正確寫法
         for r in _read_rows(path):
             if r["遊戲"] not in allowed:
                 continue
@@ -90,6 +91,8 @@ class Vocab:
             zh, en = r["繁體中文"].strip(), r["英文"].strip()
             wrong, note = r["誤聽寫法"].strip(), r["備註"].strip()
             if typ in ("誤聽修正", "英文誤聽") and wrong and zh:
+                if r["分類"] == "名稱" and re.fullmatch(f"[{CJK}]{{2,8}}", zh):
+                    self.nouns.add(zh)
                 if r["自動替換"].strip() == "是":
                     self.auto[wrong.lower()] = (zh, note)
                 else:
@@ -97,6 +100,7 @@ class Vocab:
                 continue
             if zh and re.fullmatch(f"[{CJK}]{{2,8}}", zh):
                 self.protect.add(zh)
+                self.nouns.add(zh)
             if zh and re.fullmatch(f"[{CJK}]+", zh) and len(zh) >= 3:
                 self.terms.setdefault(zh, en)
             if (typ == "人工詞彙" and r["分類"] in ("系統", "通貨", "實況用語")
@@ -146,8 +150,19 @@ class Vocab:
                 ok.add(z)
         return ok
 
-    def prompt(self, lang="auto", limit=40):
-        """英文／自動模式用純英文提示（中文提示會讓 Whisper 把英文硬翻成中文）。"""
+    def prompt(self, lang="auto", limit=40, keywords=()):
+        """英文／自動模式用純英文提示（中文提示會讓 Whisper 把英文硬翻成中文）。
+        有本片關鍵字時排在最前面，總長度不超過原本的提示詞，擠掉後面的通用詞。"""
+        if not keywords:
+            return self._prompt(lang, limit)
+        head = "本片名詞：" + "、".join(keywords) + "。"
+        cap = len(self._prompt(lang, limit))
+        n = limit
+        while n > 0 and len(head) + len(self._prompt(lang, n)) > cap:
+            n -= 1
+        return (head + self._prompt(lang, n))[:cap]
+
+    def _prompt(self, lang, limit):
         if str(lang).lower() == "zh":
             seen, out = set(), []
             for t in self.prompt_terms:
@@ -204,6 +219,17 @@ def apply_auto(units, vocab, log):
             continue
         matches.append((m.start(), m.end(), right))
     return _rewrite_units(units, text, matches, log)
+
+
+def apply_keywords(units, matcher, log, kwlog):
+    """本片關鍵字：讀音相同或很接近的片段直接換成關鍵字（規則比一般讀音比對寬鬆）。"""
+    if matcher is None or not matcher.words:
+        return units
+    text = "".join(u[0] for u in units)
+    before = len(log)
+    units = _rewrite_units(units, text, matcher.scan(text), log)
+    kwlog.extend(log[before:])
+    return units
 
 
 def apply_phonetic(units, pidx, log):
@@ -1056,6 +1082,8 @@ def _transcribe_pass(model, audio, args, prompt, lang, strict=False, offset=0.0,
               repetition_penalty=1.3 if strict else 1.05, hallucination_silence_threshold=2.0)
     if strict:
         kw["no_repeat_ngram_size"] = 4
+    if getattr(args, "hotwords", None) and not strict:
+        kw["hotwords"] = args.hotwords     # 每個 30 秒窗都會帶到（舊版 faster-whisper 不支援就自動略過）
     if loose:                              # 補辨識：VAD 會把蓋在音樂／音效下的人聲整段切掉，這裡關掉 VAD，
         kw["vad_filter"] = False           # 也不要因為「判成沒人說話」就整個 30 秒窗丟掉
         kw["no_speech_threshold"] = None
@@ -1231,6 +1259,7 @@ def main(argv=None):
     ap.add_argument("--script", default=None, help="講稿 txt：斷句不變，聽錯的字換成講稿寫法（預設自動找影片旁的「<檔名>.txt」或「<檔名> 講稿.txt」）")
     ap.add_argument("--no-phonetic", action="store_true", help="關閉讀音比對（不要自動抓「讀音相同的一般詞」）")
     ap.add_argument("--no-script", action="store_true", help="就算有講稿也不要套用")
+    ap.add_argument("--keywords", default="", help="本片關鍵字（逗號、頓號、空白分隔）：辨識時提示，讀音接近的直接改成它")
     ap.add_argument("--flat", action="store_true", help="不要替每支影片建資料夾，全部直接放在輸出資料夾")
     ap.add_argument("--no-pack", action="store_true", help="丟 SRT 進來時不要產生學習包")
     ap.add_argument("--pack-only", action="store_true", help="只產生學習包（人工改好的 SRT），不重新校正字幕")
@@ -1269,6 +1298,22 @@ def main(argv=None):
             print(f"套用講稿：{sp.name}（{len(script)} 行）")
     snotes = []
 
+    # 本片關鍵字：手動輸入的＋講稿裡最常出現的遊戲名詞
+    parse = poe_phonetic.parse_keywords if poe_phonetic else lambda t: [w for w in re.split(r"[,，、\s]+", t) if w]
+    keywords = parse(args.keywords)
+    known = vocab.known_terms() | vocab.protect
+    if script and poe_phonetic:
+        judge = pidx or poe_phonetic.PhoneticIndex(())
+        keywords += [w for w in poe_phonetic.script_keywords("\n".join(script), vocab.nouns, judge) if w not in keywords]
+    matcher = None
+    if keywords:
+        print("本片關鍵字：" + "、".join(keywords), flush=True)
+        _PROTECT.update(w for w in keywords if re.fullmatch(f"[{CJK}]{{2,8}}", w))
+        if pidx is not None:
+            matcher = poe_phonetic.KeywordMatcher(keywords, known, avoid=_WORDS2)
+    args.hotwords = " ".join(keywords) if keywords and not args.no_prompt else None
+    kwlog = []
+
     if ext in (".srt", ".sbv", ".vtt"):                 # 只校正既有字幕（SBV／VTT 也會轉成 SRT 輸出）
         cues = parse_srt(src)
         if args.pack_only or not args.no_pack:          # 人工改好的字幕 → 從原文庫找原文，打包成學習包
@@ -1287,6 +1332,7 @@ def main(argv=None):
             u = words_to_units([{"w": _fix_join(c["text"].replace("\n", " ")), "s": c["start"], "e": c["end"], "p": 1.0}])
             to_traditional(u, conv)
             u = apply_auto(u, vocab, auto_log)
+            u = apply_keywords(u, matcher, auto_log, kwlog)
             u = apply_phonetic(u, pidx, auto_log)
             c["text"] = wrap_plain("".join(x[0] for x in u), args.max_width) if args.lines > 1 else " ".join("".join(x[0] for x in u).split())
             flags += find_flags(c["text"], lambda i, c=c: c["start"], vocab)
@@ -1301,13 +1347,18 @@ def main(argv=None):
         if ext == ".json":
             words = json.loads(src.read_text(encoding="utf-8"))
         else:
-            prompt = None if args.no_prompt else (args.prompt or vocab.prompt(args.lang))
+            prompt = None
+            if not args.no_prompt:
+                prompt = args.prompt or vocab.prompt(args.lang, keywords=keywords)
+                if args.prompt and keywords:
+                    prompt = "本片名詞：" + "、".join(keywords) + "。" + args.prompt
             words, txt, notes = transcribe(src, args, prompt)
             (out / f"{stem} 原文.json").write_text(json.dumps(words, ensure_ascii=False), encoding="utf-8")
             (out / f"{stem} 原文.txt").write_text(txt, encoding="utf-8-sig")
         units = words_to_units(words)
         to_traditional(units, conv)
         units = apply_auto(units, vocab, auto_log)
+        units = apply_keywords(units, matcher, auto_log, kwlog)
         units = apply_phonetic(units, pidx, auto_log)
         chars = units_to_chars(units)
         text = "".join(c[0] for c in chars)
@@ -1325,6 +1376,8 @@ def main(argv=None):
     ai = None
     if args.ai_proof:                                    # AI 校對：抓詞庫沒抓到的錯字
         ai = poe_proof.proofread(cues, args.vocab, script, args.ai_provider or None)
+    if kwlog:
+        print(f"依本片關鍵字改了 {len(kwlog)} 處")
     write_srt(cues, out / f"{stem} 字幕.srt", args.snap_gap)
     if ext not in (".srt", ".sbv", ".vtt"):            # 原文與工具字幕自動存進原文庫，之後人工版就能對回來
         poe_archive.archive(stem, src if ext == ".json" else out / f"{stem} 原文.json",
