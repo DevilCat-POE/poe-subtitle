@@ -36,7 +36,7 @@ try:
 except Exception:                      # 讀音比對是加分功能，缺檔或缺套件就略過
     poe_phonetic = None
 
-VERSION = "0.1.68"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
+VERSION = "0.1.69"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
 
 CJK = r"一-鿿"
 CJK_RE = re.compile(f"[{CJK}]")
@@ -110,7 +110,8 @@ class Vocab:
                 cand = re.sub(r"\s*\(.*?\)", "", en or zh).strip()
                 if cand and cand.isascii() and cand not in self.prompt_en:
                     self.prompt_en.append(cand)
-        self.auto = {k: v for k, v in self.auto.items() if k != v[0]}   # 只差大小寫的保留（用來統一寫法）
+        # 誤聽寫法＝正確寫法的列當「保護」：它比較長、會先被比對到，裡面的字就不會再被短規則改掉
+        # （例：「征服者」保護住，「征服→增幅」才不會把它改成「增幅者」）；比對到時 apply_auto 會原樣跳過
         if self.auto:
             keys = sorted(self.auto, key=len, reverse=True)
             self.auto_re = re.compile("|".join(_boundary(k) for k in keys), re.I)
@@ -198,10 +199,40 @@ def words_to_units(words):
     return out
 
 
+_T2_KEEP = {"瞭": "了"}          # 「了然後」會被斷成「了然」→「瞭然」，台灣口語的「了」一律不轉
+
+
+def _convert_by_word(text, converter):
+    """先斷詞再逐詞簡轉繁：一個字一個字轉會把「征服」轉成「徵服」、「抵御」轉成「抵御」；
+    整段一起轉又會把跨句的字湊成詞。斷詞後每個詞各自轉，轉完長度不同就保留原文。"""
+    try:
+        import jieba
+        jieba.setLogLevel(60)
+        segs = jieba.cut(text, HMM=False)
+    except Exception:
+        return None
+    out = []
+    for seg in segs:
+        c = converter.convert(seg)
+        if len(c) != len(seg):
+            c = seg
+        out.append("".join(_T2_KEEP.get(b, b) if a != b else b for a, b in zip(seg, c)))
+    return "".join(out)
+
+
 def to_traditional(units, converter):
     if converter is None:
         return
-    for u in units:
+    text = "".join(u[0] for u in units)
+    conv = _convert_by_word(text, converter)
+    if conv is not None and len(conv) == len(text):
+        i = 0
+        for u in units:
+            n = len(u[0])
+            u[0] = conv[i:i + n]
+            i += n
+        return
+    for u in units:                  # 沒有 jieba 時退回逐段轉換
         c = converter.convert(u[0])
         if len(c) == len(u[0]):
             u[0] = c
