@@ -42,6 +42,7 @@ COMMON_WORDS = set("""
 
 # 這些名詞太像日常用語，只提示、不自動替換
 NEVER_AUTO = set("""
+噬亡者
 """.split())
 
 _INITIALS = [("zh", "z"), ("ch", "c"), ("sh", "s")]
