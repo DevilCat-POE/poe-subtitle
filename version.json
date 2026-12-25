@@ -1,5 +1,5 @@
 {
-  "version": "0.1.71",
+  "version": "0.1.72",
   "notes": "重抓 poe2db 詞庫：新增約 1,300 個官方名詞（單手劍、匕首、陷阱、新章節與地圖等），更新改名與已移除的詞。",
   "obsolete": [
     "SubtitleAI_Studio.exe",
