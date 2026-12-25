@@ -72,6 +72,17 @@ class ProofTest(unittest.TestCase):
         self.proof(cs, reply((1, "今天花了3D〔可能聽錯：低→D〕", "", True)), passes=1)
         self.assertEqual(cs[0]["text"], "今天花了3D")
 
+    def test_added_or_removed_words_are_only_suggested(self):
+        cs = cues("不想花深淵迴響", "去狩獵場打王")
+        (applied, suggested, _), _ = self.proof(cs, reply((1, "不想花深淵迴響之兆", "", True), (2, "去獵場打王", "", True)), passes=1)
+        self.assertEqual([c["text"] for c in cs], ["不想花深淵迴響", "去狩獵場打王"])
+        self.assertEqual((applied, len(suggested)), ([], 2))
+
+    def test_common_words_do_not_spread(self):
+        cs = cues("這個真的真詞", "真的真的不知道", "再打毒蛇飼咬", "按毒蛇飼咬")
+        self.proof(cs, reply((1, "這個石真詞", "", True), (3, "再打毒蛇噬咬", "", True)), passes=1)
+        self.assertEqual([c["text"] for c in cs][1:], ["真的真的不知道", "再打毒蛇噬咬", "按毒蛇噬咬"])
+
     def test_failure_is_reported_as_incomplete(self):
         err = urllib.error.HTTPError("", 402, "", None, None)
         (applied, _, ok), _ = self.proof(cues("一二三"), err)

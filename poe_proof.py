@@ -44,6 +44,7 @@ SYSTEM = """你是《流亡黯道》（Path of Exile 1／2）繁體中文遊戲�
 
 絕對不要：
 - 把一個正確的遊戲術語換成另一個術語；只有讀音很接近、而且原本那個詞根本不是術語時才改。
+- 把口語簡稱補成全名（「高階增幅」不要改成「高階增幅石」、「深淵迴響」不要改成「深淵迴響之兆」）。
 - 改寫、潤飾、換成同義詞、調整語序、補字或刪字（口語的「對」「呃」「然後」「就是」是真的有講，保留）。
 - 加標點符號，或改動字和字之間的空格。
 - 合併或拆開句子；每一句獨立修正。
@@ -137,6 +138,10 @@ class SoundIndex:
         """兩段字讀音是否相同或很接近。"""
         return bool(self.judge) and len(a) == len(b) and bool(Q.CJK_RE.fullmatch(a) and Q.CJK_RE.fullmatch(b)) \
             and all(self._sound(x) == self._sound(y) for x, y in zip(a, b))
+
+    def common(self, w):
+        """是不是日常用語（或是由日常用語組成）。"""
+        return bool(self.judge) and self.judge.is_common(w)
 
     def find(self, text, prefer=()):
         """回傳 [(聽到的, 可能的名詞)]；本片名詞優先，日常兩字詞不列。"""
@@ -274,6 +279,10 @@ def judge(old, new):
                   difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if tag != "equal")
     if abs(len(a) - len(b)) > max(2, len(a) // 4):
         return False, "字數差太多，像在改寫"
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        # 口語簡稱會被 AI 補成全名（深淵迴響→深淵迴響之兆）、長名稱會被縮成本片名詞（狩獵場→獵場）
+        if tag in ("insert", "delete") and re.search(r"[一-鿿]", a[i1:i2] + b[j1:j2]):
+            return False, "補字或刪字，不是聽錯"
     if ratio < 0.6 or changed > max(4, len(a) // 2):
         return False, "改動太多，像在改寫"
     return True, ""
@@ -347,7 +356,8 @@ def proofread(cues, vocab, script_lines=None, provider=None, progress=print, cal
         pairs = {}
         for _, old, new, _w in applied:
             for a, b in _swaps(old, new):
-                if b and a not in terms.core and a not in terms.terms:
+                # 字數不同或本來就是日常用語的不擴散（「真的真→石真」會害其他句的「真的真的」被改掉）
+                if len(a) == len(b) and a not in terms.core and a not in terms.terms and not sounds.common(a):
                     pairs[a] = b
         for c in cues:
             t = c["text"]
