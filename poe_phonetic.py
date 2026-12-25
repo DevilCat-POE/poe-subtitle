@@ -42,6 +42,7 @@ COMMON_WORDS = set("""
 
 # 這些名詞太像日常用語，只提示、不自動替換
 NEVER_AUTO = set("""
+噬亡者
 """.split())
 
 _INITIALS = [("zh", "z"), ("ch", "c"), ("sh", "s")]
@@ -258,7 +259,9 @@ def _same_loose(a, b):
 class KeywordMatcher:
     """本片關鍵字的寬鬆讀音比對。關鍵字不在詞庫也能用；2～8 個中文字的才做比對。"""
 
-    def __init__(self, keywords, known=(), avoid=()):
+    def __init__(self, keywords, known=(), avoid=(), near_min=3):
+        """near_min：關鍵字至少幾個字才允許「差一個聲母或韻母」。"""
+        self.near_min = near_min
         self.words = []                       # (關鍵字, [每個字的可能讀音])
         self.known = set(known)
         self.avoid = set(avoid)               # 一定不改的常用詞
@@ -298,7 +301,7 @@ class KeywordMatcher:
         diff = [i for i, (a, b) in enumerate(zip(rd, krd)) if not a & b]
         if not diff:
             return 1
-        if len(key) < 3:
+        if len(key) < self.near_min:
             return None
         diff = [i for i in diff if not any(_same_loose(a, b) for a in rd[i] for b in krd[i])]
         exact = sum(1 for a, b in zip(rd, krd) if a & b)

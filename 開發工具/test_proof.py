@@ -1,0 +1,137 @@
+# -*- coding: utf-8 -*-
+"""
+驗證 AI 校對流程、本片名詞與日文幻聽（樣本自製，AI 用假的回答，不需要金鑰）：
+  python 開發工具/test_proof.py
+"""
+import json
+import sys
+import tempfile
+import unittest
+import urllib.error
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import poe_phonetic  # noqa: E402
+import poe_proof  # noqa: E402
+import poe_subtitle as ps  # noqa: E402
+
+HEAD = "遊戲,類型,分類,繁體中文,簡體中文,英文,誤聽寫法,自動替換,來源,備註\n"
+
+
+def cues(*texts, conf=1.0):
+    return [{"start": i * 2.0, "end": i * 2.0 + 1.9, "text": t, "conf": conf} for i, t in enumerate(texts)]
+
+
+def reply(*fix):
+    return json.dumps({"fix": [dict(zip(("id", "zh", "why", "sure"), f)) for f in fix]}, ensure_ascii=False)
+
+
+class ProofTest(unittest.TestCase):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.vocab = Path(t.name) / "詞庫.csv"
+        self.write("流亡黯道2,人工詞彙,系統,埋藏之刃,,,,,測試,", "流亡黯道2,人工詞彙,系統,侍從,,,,,測試,")
+
+    def write(self, *rows):
+        self.vocab.write_text(HEAD + "\n".join(rows) + "\n", encoding="utf-8")
+
+    def proof(self, cs, *answers, **kw):
+        prompts, left = [], list(answers)
+
+        def fn(prompt):
+            prompts.append(prompt)
+            a = left.pop(0) if left else reply()
+            if isinstance(a, Exception):
+                raise a
+            return a
+        return poe_proof.proofread(cs, self.vocab, progress=lambda *_: None, call_fn=fn, **kw), prompts
+
+    def test_context_reaches_prompt(self):
+        cs = cues("今天花了3低", "召喚四重來玩", conf=.1)
+        _, prompts = self.proof(cs, title="1221 是從", topics=["侍從"], hints={0: [("低", "D")]}, low_conf=.15, passes=1)
+        for want in ("影片名稱：1221 是從", "低→D", "四重→侍從", "〔辨識沒把握〕"):
+            self.assertIn(want, prompts[0])
+
+    def test_second_pass_knows_first_fixes(self):
+        cs = cues("我想吃蘋果排", "蘋果牌很好吃")
+        (applied, _, ok), prompts = self.proof(cs, reply((1, "我想吃蘋果派", "", True)), reply((2, "蘋果派很好吃", "", True)))
+        self.assertEqual([c["text"] for c in cs], ["我想吃蘋果派", "蘋果派很好吃"])
+        self.assertIn("果排→果派", prompts[1])
+        self.assertTrue(ok)
+        self.assertEqual(len(applied), 2)
+
+    def test_unsure_same_sound_term_is_applied(self):
+        cs = cues("可以埋出埋藏職任", "我覺得很好看")
+        (applied, suggested, _), _ = self.proof(cs, reply((1, "可以埋出埋藏之刃", "", False), (2, "我覺得很好玩", "", False)), passes=1)
+        self.assertEqual([c["text"] for c in cs], ["可以埋出埋藏之刃", "我覺得很好看"])
+        self.assertEqual((len(applied), len(suggested)), (1, 1))
+
+    def test_marks_never_leak_into_subtitles(self):
+        cs = cues("今天花了3低")
+        self.proof(cs, reply((1, "今天花了3D〔可能聽錯：低→D〕", "", True)), passes=1)
+        self.assertEqual(cs[0]["text"], "今天花了3D")
+
+    def test_added_or_removed_words_are_only_suggested(self):
+        cs = cues("不想花深淵迴響", "去狩獵場打王")
+        (applied, suggested, _), _ = self.proof(cs, reply((1, "不想花深淵迴響之兆", "", True), (2, "去獵場打王", "", True)), passes=1)
+        self.assertEqual([c["text"] for c in cs], ["不想花深淵迴響", "去狩獵場打王"])
+        self.assertEqual((applied, len(suggested)), ([], 2))
+
+    def test_common_words_do_not_spread(self):
+        cs = cues("這個真的真詞", "真的真的不知道", "再打毒蛇飼咬", "按毒蛇飼咬")
+        self.proof(cs, reply((1, "這個石真詞", "", True), (3, "再打毒蛇噬咬", "", True)), passes=1)
+        self.assertEqual([c["text"] for c in cs][1:], ["真的真的不知道", "再打毒蛇噬咬", "按毒蛇噬咬"])
+
+    def test_failure_is_reported_as_incomplete(self):
+        err = urllib.error.HTTPError("", 402, "", None, None)
+        (applied, _, ok), _ = self.proof(cues("一二三"), err)
+        self.assertEqual((applied, ok), ([], False))
+        (_, _, ok), _ = self.proof(cues("一二三"), "不是 JSON", "不是 JSON", "不是 JSON", passes=1)
+        self.assertFalse(ok)
+
+
+class PipelineTest(unittest.TestCase):
+    def test_drop_kana(self):
+        keep, notes = ps.drop_kana(cues("ご視聴ありがとうございました", "我の最愛", "一般字幕"))
+        self.assertEqual([c["text"] for c in keep], ["我の最愛", "一般字幕"])
+        self.assertEqual(len(notes), 1)
+
+    def test_hints_find_their_cue(self):
+        cs = cues("花了3低", "很便宜")
+        flags = [(0.5, "待確認詞", "「低」可能是「D」（單字）"), (2.5, "低信心", "第 2 句"), (2.5, "疑似遊戲名詞", "便宜 → 辯疑？")]
+        self.assertEqual(ps.hints_by_cue(flags, cs), {0: [("低", "D")], 1: [("便宜", "辯疑")]})
+
+    def test_judged_hints_move_to_the_end(self):
+        flags = [(0.5, "待確認詞", "「低」可能是「D」")]
+        with tempfile.TemporaryDirectory() as t:
+            for ok in (True, False):
+                p = Path(t) / "r.txt"
+                ps.write_review(p, [], flags, [], "片", ([], [], ok))
+                s = p.read_text(encoding="utf-8-sig")
+                self.assertEqual("聽原音確認（0 項）" in s and "## 五" in s, ok)
+
+    def test_chained_rules(self):
+        with tempfile.TemporaryDirectory() as t:
+            p = Path(t) / "詞庫.csv"
+            row = "流亡黯道2,誤聽修正,名稱,{1},,,{0},是,測試,\n"
+            p.write_text(HEAD + row.format("毒舌", "毒蛇") + row.format("毒蛇飼咬", "毒蛇噬咬"), encoding="utf-8")
+            units = ps.words_to_units([{"w": c, "s": i, "e": i + 1} for i, c in enumerate("再按毒舌飼咬吧")])
+            self.assertEqual("".join(u[0] for u in ps.apply_auto(units, ps.Vocab(p), [])), "再按毒蛇噬咬吧")
+
+    @unittest.skipUnless(poe_phonetic.AVAILABLE and poe_phonetic.jieba, "需要 pypinyin、jieba")
+    def test_auto_topics_fix_same_sound(self):
+        text = "先祖戰吼很強，先祖戰吼好用，我愛先祖戰吼，按下仙屬戰吼"
+        with tempfile.TemporaryDirectory() as t:
+            p = Path(t) / "詞庫.csv"
+            p.write_text(HEAD + "流亡黯道2,人工詞彙,系統,先祖戰吼,,,,,測試,\n", encoding="utf-8")
+            v = ps.Vocab(p)
+            units = ps.words_to_units([{"w": c, "s": i, "e": i + 1} for i, c in enumerate(text)])
+            topics = ps.auto_topics(units, v, poe_phonetic.PhoneticIndex(v.known_terms()))
+            self.assertEqual(topics, ["先祖戰吼"])
+            m = poe_phonetic.KeywordMatcher(topics, near_min=4)
+            self.assertTrue("".join(u[0] for u in ps.apply_keywords(units, m, [], [])).endswith("按下先祖戰吼"))
+
+
+if __name__ == "__main__":
+    unittest.main()

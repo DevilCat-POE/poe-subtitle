@@ -36,7 +36,7 @@ try:
 except Exception:                      # 讀音比對是加分功能，缺檔或缺套件就略過
     poe_phonetic = None
 
-VERSION = "0.1.70"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
+VERSION = "0.1.73"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
 
 CJK = r"一-鿿"
 CJK_RE = re.compile(f"[{CJK}]")
@@ -242,14 +242,19 @@ def apply_auto(units, vocab, log):
     """在單位層做自動替換，替換處的時間依字數平均分配；同一單位內有多處命中也都會處理。"""
     if vocab.auto_re is None:
         return units
-    text = "".join(u[0] for u in units)
-    matches = []
-    for m in vocab.auto_re.finditer(text):
-        right = vocab.auto[m.group(0).lower()][0]
-        if m.group(0) == right:          # 已經是正確寫法
-            continue
-        matches.append((m.start(), m.end(), right))
-    return _rewrite_units(units, text, matches, log)
+    # 換完再看一次：前一條規則改好一半，才會湊出另一條規則要抓的錯字（毒舌飼咬→毒蛇飼咬→毒蛇噬咬）。
+    # 第二次只用 4 字以上的規則，短規則可能把剛改好的字又改掉（傭兵強調→傭冰牆調）
+    for min_len in (1, 4):
+        text = "".join(u[0] for u in units)
+        matches = []
+        for m in vocab.auto_re.finditer(text):
+            right = vocab.auto[m.group(0).lower()][0]
+            if m.group(0) == right or len(m.group(0)) < min_len:      # 已經是正確寫法
+                continue
+            matches.append((m.start(), m.end(), right))
+        if matches:
+            units = _rewrite_units(units, text, matches, log)
+    return units
 
 
 def apply_keywords(units, matcher, log, kwlog):
@@ -261,6 +266,53 @@ def apply_keywords(units, matcher, log, kwlog):
     units = _rewrite_units(units, text, matcher.scan(text), log)
     kwlog.extend(log[before:])
     return units
+
+
+def auto_topics(units, vocab, pidx, top=15, min_count=3):
+    """本片名詞：字幕裡重複出現的遊戲名詞。同一支影片會一直講同樣的東西，聽對幾次之後，
+    其他讀音一樣的怪字多半就是它（例：細杖→系杖、先祖戰吼→仙屬戰吼）。"""
+    if poe_phonetic is None or pidx is None:
+        return []
+    text = "".join(u[0] for u in units)
+    # 直播很長，隨便一個詞都會出現好幾次，所以次數門檻跟著長度提高（每 2000 字 1 次）
+    return poe_phonetic.script_keywords(text, vocab.nouns, pidx, top, max(min_count, round(len(text) / 2000)))
+
+
+_KANA_RE = re.compile(r"[\u3041-\u3096\u30a1-\u30fa]")
+
+
+def drop_kana(cues):
+    """整句日文（ご視聴ありがとうございました 之類）是 Whisper 在音樂或雜音裡的幻聽，直接刪掉並記在報告。
+    3 個假名以上才算，「の」這種單字用法不動。"""
+    keep, notes = [], []
+    for c in cues:
+        if len(_KANA_RE.findall(c["text"])) >= 3:
+            notes.append((c["start"], "已刪除日文幻聽", f"「{c['text'].replace(chr(10), ' ')}」"))
+        else:
+            keep.append(c)
+    return keep, notes
+
+
+_HINT_KINDS = ("待確認詞", "疑似遊戲名詞", "疑似詞條(差一字)", "疑似詞條(同音)")
+_HINT_RE = re.compile(r"^「(.+?)」(?:可能是|→)「(.+?)」|^(.+?) → (.+?)？$")
+
+
+def hints_by_cue(flags, cues, offset=0.0):
+    """把報告裡的「可能是○○」對回第幾句，交給 AI 看文意判斷。回傳 {第幾句: [(聽到的, 可能是)]}。"""
+    out = {}
+    for t, kind, msg in flags:
+        m = _HINT_RE.match(msg) if kind in _HINT_KINDS else None
+        if not m:
+            continue
+        pair = (m[1] or m[3], m[2] or m[4])
+        if pair[0] == pair[1]:
+            continue
+        for i, c in enumerate(cues):
+            if c["start"] - 0.1 <= t + offset <= c["end"] + 0.1 and pair[0].lower() in re.sub(r"\s", "", c["text"]).lower():
+                if pair not in out.setdefault(i, []):
+                    out[i].append(pair)
+                break
+    return out
 
 
 def apply_phonetic(units, pidx, log):
@@ -340,6 +392,8 @@ def find_flags(text, timeat, vocab):
     seen = set()
     for rx, w, z, n in vocab.flag_re:
         for m in rx.finditer(text):
+            if m.group(0) == z:                        # 已經是正確寫法（例：Build），不用提示
+                continue
             key = (m.start(), m.group(0).lower(), z)   # 同一條規則出現在好幾個詞庫時只列一次
             if key in seen:
                 continue
@@ -1024,6 +1078,10 @@ def drop_tail_hallucination(cues, gap=15.0, maxn=3):
 
 
 def write_review(path, auto_log, flags, issues, title, ai=None):
+    seen = []
+    if ai is not None and ai[2]:            # AI 已經看著提示判斷過，不用再請使用者逐條聽，移到最後面備查
+        seen = [x for x in flags if x[1] in _HINT_KINDS]
+        flags = [x for x in flags if x[1] not in _HINT_KINDS]
     with open(path, "w", encoding="utf-8-sig") as f:
         f.write(f"# {title} 校正報告\n\n")
         f.write(f"## 一、已自動替換（{len(auto_log)} 處）\n")
@@ -1034,13 +1092,17 @@ def write_review(path, auto_log, flags, issues, title, ai=None):
         for t, kind, msg in rest:
             f.write(f"[{fmt_mmss(t)}] {kind}：{msg}\n")
         if ai is not None:
-            applied, suggested = ai
+            applied, suggested = ai[:2]
             f.write(f"\n## 三、AI 校對已修正（{len(applied)} 句，建議掃過一遍）\n")
             for t, old, new, why in sorted(applied):
                 f.write(f"[{fmt_mmss(t)}] {old} → {new}" + (f"（{why}）" if why else "") + "\n")
             f.write(f"\n## 四、AI 建議但沒有套用（{len(suggested)} 句，請自己判斷）\n")
             for t, old, new, why in sorted(suggested):
                 f.write(f"[{fmt_mmss(t)}] {old} → {new}" + (f"（{why}）" if why else "") + "\n")
+        if seen:
+            f.write(f"\n## 五、已交給 AI 判斷過的提示（{len(seen)} 項，備查，可以不看）\n")
+            for t, kind, msg in sorted(seen):
+                f.write(f"[{fmt_mmss(t)}] {kind}：{msg}\n")
 
 
 # ───────────────────────── 辨識 ─────────────────────────
@@ -1319,7 +1381,7 @@ def main(argv=None):
             pidx = poe_phonetic.PhoneticIndex(vocab.known_terms())
         else:
             print("（提醒：沒有安裝 pypinyin，已略過讀音比對。可執行 pip install pypinyin jieba）")
-    auto_log, flags = [], []
+    auto_log, flags, topics = [], [], []
     ext = src.suffix.lower()
     script, sp = None, None
     if not args.no_script:
@@ -1391,6 +1453,11 @@ def main(argv=None):
         units = apply_auto(units, vocab, auto_log)
         units = apply_keywords(units, matcher, auto_log, kwlog)
         units = apply_phonetic(units, pidx, auto_log)
+        topics = [w for w in auto_topics(units, vocab, pidx) if w not in keywords]
+        if topics:                                          # 關鍵字沒填也能用；規則比手動填的嚴一點
+            print("自動抓到的本片名詞：" + "、".join(topics), flush=True)
+            _PROTECT.update(topics)
+            units = apply_keywords(units, poe_phonetic.KeywordMatcher(topics, known, avoid=_WORDS2, near_min=4), auto_log, kwlog)
         chars = units_to_chars(units)
         text = "".join(c[0] for c in chars)
         flags = find_flags(text, lambda i: chars[min(i, len(chars) - 1)][1], vocab)
@@ -1398,17 +1465,25 @@ def main(argv=None):
         cues = build_cues(chars, args.max_width, args.max_dur, args.gap, args.lines, args.cjk_width, offset=args.offset)
         if script:
             cues = poe_script.apply_script(cues, script, snotes)
+        cues, jnotes = drop_kana(cues)
         for c in cues:
             c["text"] = _fix_join(c["text"])      # 黏字、2 C→2C、都都都→都、詞中空格
         cues, dnotes = dedupe_cues(cues, args.max_width if args.lines > 1 else 1000)
         cues, tnotes = drop_tail_hallucination(cues)
-        issues = check_cues(cues, max(args.max_width, args.cjk_width) * args.lines, args.max_dur) + dnotes + notes + tnotes + snotes
+        issues = check_cues(cues, max(args.max_width, args.cjk_width) * args.lines, args.max_dur) + dnotes + notes + tnotes + snotes + jnotes
 
     ai = None
     if args.ai_proof:                                    # AI 校對：抓詞庫沒抓到的錯字
-        ai = poe_proof.proofread(cues, args.vocab, script, args.ai_provider or None)
+        hints = hints_by_cue(flags, cues, 0.0 if ext in (".srt", ".sbv", ".vtt") else args.offset)
+        try:
+            ai = poe_proof.proofread(cues, args.vocab, script, args.ai_provider or None,
+                                     title=stem if CJK_RE.search(stem) else "", topics=keywords + topics,
+                                     hints=hints, low_conf=LOW_CONF)
+        except Exception as e:                              # noqa: BLE001  AI 校對出錯不可以害字幕產生不出來
+            print(f"提醒：AI 校對出錯（{e}），字幕照常產生。")
+            ai = [], [], False
     if kwlog:
-        print(f"依本片關鍵字改了 {len(kwlog)} 處")
+        print(f"依本片關鍵字／名詞改了 {len(kwlog)} 處")
     write_srt(cues, out / f"{stem} 字幕.srt", args.snap_gap)
     if ext not in (".srt", ".sbv", ".vtt"):            # 原文與工具字幕自動存進原文庫，之後人工版就能對回來
         poe_archive.archive(stem, src if ext == ".json" else out / f"{stem} 原文.json",
