@@ -3,6 +3,8 @@
 原則（寫在給 AI 的指示裡，也在程式裡把關）：
 - 只修「聽錯的字」：同音／近音錯字、遊戲名詞、英文聽錯。不改寫句子、不潤稿、不加標點、不動斷句。
 - 口語贅字（對、呃、然後）是真的有講，保留。
+- 除了字幕本身，也會告訴 AI：影片名稱、本片一直出現的遊戲名詞、每句「可能聽錯」的地方（詞庫提示、讀音相近的名詞、辨識沒把握）。
+- 看完第一遍後，帶著「本片已經修過的錯字」再看第二遍，抓第一遍漏掉的。
 - AI 沒把握的、或改動幅度太大的（像在改寫），不自動套用，只列進 review 報告「AI 建議」讓你決定。
 - 有講稿時一起給 AI 參考。
 - AI 連不上、金鑰錯、餘額不足時，字幕照常產生，只是少了這一步。
@@ -16,6 +18,10 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import poe_translate as T
+try:
+    import poe_phonetic as Q
+except Exception:                      # noqa: BLE001  沒有讀音比對就少給一種提示
+    Q = None
 
 BATCH = 45
 CTX = 6
@@ -27,6 +33,11 @@ SYSTEM = """你是《流亡黯道》（Path of Exile 1／2）繁體中文遊戲�
 - 會錯的類型：同音或近音錯字（例：倉庫業→倉庫頁、安幣→黯幣、司克瑪→絲克瑪、肉哥→肉鴿、一碰就睡→一碰就碎）、遊戲名詞寫錯、英文或縮寫聽錯（例：SOR→SR、配圖Win→PTW）、殘留的簡體字。
 - 參考「遊戲術語」清單：句子裡讀音接近清單裡的詞、而且文意是在講遊戲時，改成清單的寫法。
 - 有「講稿」時：講稿是他預先寫好的內容，可用來判斷聽錯的字；但他實際多講或少講的字以字幕為準，不要把講稿的句子搬進來。
+- 有「影片名稱」和「本片名詞」時：這支影片大多圍繞這些東西在講，讀音接近的怪詞優先往這些名詞想（名稱本身也可能有同音錯字，例：「是從」其實是「侍從」）。
+- 句子後面的〔可能聽錯：甲→乙〕是程式依讀音找到的線索，大約一半是錯的：文意通才改，原句本來就通順就不要動。
+- 句子後面的〔辨識沒把握〕代表這句錯的機率較高，多看一眼；不代表一定有錯。
+- 常見的聽錯規律（看文意判斷）：數字後面的「低／滴／第」是 D（神聖石的單位，例：3滴→3D）；數字後面的「趴／帕／啪」是 %；講裝備時的「池／石／慈／次」常是「詞」（條石→條詞、滿慈→滿詞）；「界」常是「戒」；「暴力加成」是「暴擊加成」；「四重／四種」在講召喚時是「侍從」。
+- 有「本片已修正的錯字」時：其他句子裡同一個詞的其他聽錯寫法也要修。
 
 - 同一個聽錯的詞如果在好幾句出現，每一句都要改。
 - 他常用口語暱稱，這些是對的，不要改：冰噴（永凍弩箭的暱稱）、十字弩、點傷、開荒、拓荒、刷圖、打王。
@@ -40,7 +51,7 @@ SYSTEM = """你是《流亡黯道》（Path of Exile 1／2）繁體中文遊戲�
 
 輸出格式：只回傳 JSON：{"fix":[{"id":句號,"zh":"修正後的整句","why":"簡短原因","sure":true或false}]}
 - 只列出有修改的句子；全部沒問題就回 {"fix":[]}。
-- "zh" 是修正後的完整那一句（不是只有改的詞）。
+- "zh" 是修正後的完整那一句（不是只有改的詞），不要包含〔〕提示。
 - 很確定是聽錯時 "sure": true；有點猜的 "sure": false。"""
 
 
@@ -100,17 +111,81 @@ class Terms:
         return [t for _, t in near[:limit]]
 
 
-def build_prompt(batch, before, after, terms, script, core=()):
+_CLASS = str.maketrans("ptkqc", "bdgjz")               # 送氣、不送氣視為同一個聲母
+
+
+class SoundIndex:
+    """用讀音找「可能是哪個遊戲名詞」，只當線索給 AI 判斷，不直接改字幕。"""
+
+    def __init__(self, terms):
+        self.known, self.idx, self.cache = set(terms), {}, {}
+        self.judge = None
+        if Q is None or not Q.AVAILABLE or Q.jieba is None:
+            return
+        self.judge = Q.PhoneticIndex(())
+        for t in terms:
+            if 2 <= len(t) <= 6 and Q.CJK_RE.fullmatch(t):
+                self.idx.setdefault(tuple(map(self._sound, t)), []).append(t)
+
+    def _sound(self, ch):
+        if ch not in self.cache:
+            a, b = Q._split_syllable(Q._u_umlaut(Q.norm_fuzzy(Q._py(ch)[0])))
+            self.cache[ch] = a.translate(_CLASS) + b
+        return self.cache[ch]
+
+    def same(self, a, b):
+        """兩段字讀音是否相同或很接近。"""
+        return bool(self.judge) and len(a) == len(b) and bool(Q.CJK_RE.fullmatch(a) and Q.CJK_RE.fullmatch(b)) \
+            and all(self._sound(x) == self._sound(y) for x, y in zip(a, b))
+
+    def find(self, text, prefer=()):
+        """回傳 [(聽到的, 可能的名詞)]；本片名詞優先，日常兩字詞不列。"""
+        out = []
+        if not self.judge:
+            return out
+        for m in Q.CJK_RE.finditer(text):
+            run = m.group(0)
+            ks = [self._sound(c) for c in run]
+            for n in range(6, 1, -1):
+                for i in range(len(run) - n + 1):
+                    w = run[i:i + n]
+                    hit = [t for t in self.idx.get(tuple(ks[i:i + n]), ()) if t != w]
+                    if not hit or w in self.known:
+                        continue
+                    top = [t for t in hit if t in prefer]
+                    if n == 2 and not top and self.judge.is_common(w):
+                        continue
+                    out.append((w, sorted(top or hit)[0]))
+        return out
+
+
+def _mark(hints, unsure):
+    out = ""
+    if hints:
+        out += "〔可能聽錯：" + "、".join(f"{a}→{b}" for a, b in hints) + "〕"
+    if unsure:
+        out += "〔辨識沒把握〕"
+    return "\t" + out if out else ""
+
+
+def build_prompt(batch, before, after, terms, script, core=(), title="", topics=(), marks=None, fixed=()):
     # 固定的部分放最前面（每批都一樣），AI 服務會快取，費用更低
     parts = []
     if core:
         parts.append("惡魔貓常用的遊戲用語（正確寫法）：\n" + "、".join(sorted(core)))
+    if title:
+        parts.append("影片名稱：" + title)
+    if topics:
+        parts.append("本片名詞（字幕裡一直出現，或是使用者指定）：\n" + "、".join(topics))
     if script:
         parts.append("講稿（參考用）：\n" + script)
+    if fixed:
+        parts.append("本片已修正的錯字：\n" + "、".join(f"{a}→{b}" for a, b in fixed))
     if terms:
         parts.append("跟這段字幕讀音或字形接近的遊戲術語（正確寫法）：\n" + "、".join(terms))
     parts.append("前文（只供理解，不要修改）：\n" + ("\n".join(before) or "（影片開頭）"))
-    parts.append("要校對的字幕（句號<TAB>內容）：\n" + "\n".join(f"{i}\t{t}" for i, t in batch))
+    parts.append("要校對的字幕（句號<TAB>內容<TAB>提示，提示不是字幕的一部分）：\n"
+                 + "\n".join(f"{i}\t{t}{(marks or {}).get(i, '')}" for i, t in batch))
     parts.append("後文（只供理解，不要修改）：\n" + ("\n".join(after) or "（影片結尾）"))
     return "\n\n".join(parts)
 
@@ -142,7 +217,7 @@ def parse(txt):
     out = {}
     for r in rows or []:
         try:
-            out[int(r["id"])] = (str(r.get("zh", "")).strip(), str(r.get("why", "") or "").strip(),
+            out[int(r["id"])] = (re.sub(r"\s*〔.*?〕", "", str(r.get("zh", ""))).strip(), str(r.get("why", "") or "").strip(),
                                  bool(r.get("sure", True)))
         except Exception:                                 # noqa: BLE001
             continue
@@ -204,14 +279,33 @@ def judge(old, new):
     return True, ""
 
 
-def proofread(cues, vocab, script_lines=None, provider=None, progress=print, call_fn=None):
-    """cues: [{"start","end","text"}]（就地修改）。回傳 (套用清單, 建議清單)，都是 (時間, 原句, 新句, 原因)。"""
+def _sound_fix(old, new, terms, sounds):
+    """AI 說沒把握，但換上去的字讀音相同、而且湊成了遊戲名詞（例：埋藏職任→埋藏之刃），就可以放心套用。"""
+    a, b = _norm(old), _norm(new)
+    if len(a) != len(b):
+        return False
+    ops = [o for o in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if o[0] != "equal"]
+    for _, i1, i2, j1, j2 in ops:
+        if not sounds.same(a[i1:i2], b[j1:j2]):
+            return False
+        if not any(b[x:x + n] in terms.terms and b[x:x + n] not in a
+                   for n in range(3, 9) for x in range(max(0, j2 - n), j1 + 1) if x + n <= len(b)):
+            return False
+    return bool(ops)
+
+
+def proofread(cues, vocab, script_lines=None, provider=None, progress=print, call_fn=None,
+              title="", topics=(), hints=None, low_conf=0.0, passes=2):
+    """cues: [{"start","end","text"}]（就地修改）。回傳 (套用清單, 建議清單, 是否每一批都看完)，
+    清單裡都是 (時間, 原句, 新句, 原因)。
+    title 影片名稱、topics 本片名詞、hints {第幾句(0 起): [(聽到的, 可能是)]}、low_conf 低於這個信心就提醒 AI 多看一眼。"""
     p, key, model = T.pick_provider(provider)
     if not key and call_fn is None:
         progress("提醒：沒有設定 AI 金鑰，略過 AI 校對（在工具下方「AI 金鑰」設定，跟翻譯共用）。")
-        return [], []
+        return [], [], False
     fn = call_fn or (lambda prompt: call(p, key, model, prompt))
     terms = Terms(vocab)
+    sounds = SoundIndex(terms.core | {t for t, pri in terms.terms.items() if pri >= 2} | set(topics))
     script = ""
     if script_lines:
         script = "\n".join(script_lines)
@@ -219,14 +313,22 @@ def proofread(cues, vocab, script_lines=None, provider=None, progress=print, cal
             script = ""
     idx = [i for i, c in enumerate(cues) if c["text"].strip()]
     batches = [idx[k:k + BATCH] for k in range(0, len(idx), BATCH)]
-    progress(f"AI 校對：{len(idx)} 句，分 {len(batches)} 批，使用 {T.PROVIDERS.get(p, {}).get('name', p)}（{model}）")
+    progress(f"AI 校對：{len(idx)} 句，分 {len(batches)} 批看 {passes} 遍，使用 {T.PROVIDERS.get(p, {}).get('name', p)}（{model}）")
+    hints = hints or {}
+    applied, suggested, complete = [], {}, True
 
-    def run(b):
+    def run(b, fixed):
         items = [(i + 1, cues[i]["text"]) for i in b]
         before = [cues[i]["text"] for i in range(max(0, b[0] - CTX), b[0])]
         after = [cues[i]["text"] for i in range(b[-1] + 1, min(len(cues), b[-1] + 1 + CTX))]
         text = "".join(t for _, t in items)
-        prompt = build_prompt(items, before, after, terms.pick(text, 120), script, terms.core)
+        marks = {}
+        for i, t in items:
+            flat = _norm(t)
+            hs = [h for h in hints.get(i - 1, []) if h[0].lower() in flat.lower()]
+            hs += [h for h in sounds.find(flat, topics) if h not in hs]
+            marks[i] = _mark(hs[:4], cues[i - 1].get("conf", 1.0) < low_conf)
+        prompt = build_prompt(items, before, after, terms.pick(text, 120), script, terms.core, title, topics, marks, fixed)
         for attempt in range(3):
             try:
                 return parse(fn(prompt))
@@ -238,47 +340,63 @@ def proofread(cues, vocab, script_lines=None, provider=None, progress=print, cal
                     raise RuntimeError("連不上 AI 服務")
             except (ValueError, KeyError, IndexError, TypeError):
                 continue
-        return {}
+        return None                                       # 這一批沒看成
 
-    applied, suggested = [], []
-    done = 0
+    def spread():
+        """同一個錯字：AI 在某句改了，其他句也有同樣的錯字就一起改（AI 分批看，常常只改到一部分）。"""
+        pairs = {}
+        for _, old, new, _w in applied:
+            for a, b in _swaps(old, new):
+                if b and a not in terms.core and a not in terms.terms:
+                    pairs[a] = b
+        for c in cues:
+            t = c["text"]
+            n = t
+            for a, b in pairs.items():
+                if a in n.replace(" ", ""):
+                    n = re.sub(r"\s*".join(map(re.escape, a)), b, n)
+            if n != t:
+                c["text"] = n
+                applied.append((c["start"], t, n, "同一個錯字，跟其他句一起改"))
+
     try:
-        with ThreadPoolExecutor(WORKERS) as ex:
-            for b, res in zip(batches, ex.map(run, batches)):
-                done += 1
-                progress(f"AI 校對進度 {done}/{len(batches)}")
-                for i in b:
-                    if i + 1 not in res:
+        for k in range(passes):
+            fixed = []
+            for _, old, new, _w in applied:
+                a, b = _norm(old), _norm(new)
+                for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+                    pair = (a[max(0, i1 - 1):i2 + 1], b[max(0, j1 - 1):j2 + 1])
+                    if tag != "equal" and pair not in fixed:
+                        fixed.append(pair)
+            done = 0
+            with ThreadPoolExecutor(WORKERS) as ex:
+                for b, res in zip(batches, ex.map(lambda b: run(b, fixed[:80]), batches)):
+                    done += 1
+                    progress(f"AI 校對進度 {k * len(batches) + done}/{passes * len(batches)}")
+                    if res is None:
+                        complete = False
                         continue
-                    new, why, sure = res[i + 1]
-                    old = cues[i]["text"]
-                    ok, reason = judge(old, new)
-                    if reason == "沒有變":
-                        continue
-                    hit = touches_term(old, new, terms) if ok else None
-                    if hit:
-                        ok, reason = False, f"原句的「{hit}」本來就是正確用語，AI 想改掉它"
-                    if ok and sure:
-                        cues[i]["text"] = new
-                        applied.append((cues[i]["start"], old, new, why))
-                    else:
-                        suggested.append((cues[i]["start"], old, new, why or reason or "AI 沒把握"))
+                    for i in b:
+                        if i + 1 not in res:
+                            continue
+                        new, why, sure = res[i + 1]
+                        old = cues[i]["text"]
+                        ok, reason = judge(old, new)
+                        if reason == "沒有變":
+                            continue
+                        hit = touches_term(old, new, terms) if ok else None
+                        if hit:
+                            ok, reason = False, f"原句的「{hit}」本來就是正確用語，AI 想改掉它"
+                        if ok and (sure or _sound_fix(old, new, terms, sounds)):
+                            cues[i]["text"] = new
+                            applied.append((cues[i]["start"], old, new, why))
+                            suggested.pop(i, None)
+                        else:
+                            suggested[i] = (cues[i]["start"], old, new, why or reason or "AI 沒把握")
+            spread()
     except RuntimeError as e:
         progress(f"提醒：AI 校對沒有完成（{e}），字幕照常產生。")
-    # 同一個錯字：AI 在某句改了，其他句也有同樣的錯字就一起改（AI 分批看，常常只改到一部分）
-    pairs = {}
-    for _, old, new, _w in applied:
-        for a, b in _swaps(old, new):
-            if b and a not in terms.core and a not in terms.terms:
-                pairs[a] = b
-    for i, c in enumerate(cues):
-        t = c["text"]
-        n = t
-        for a, b in pairs.items():
-            if a in n.replace(" ", ""):
-                n = re.sub(r"\s*".join(map(re.escape, a)), b, n)
-        if n != t:
-            c["text"] = n
-            applied.append((c["start"], t, n, "同一個錯字，跟其他句一起改"))
+        complete = False
+        spread()
     progress(f"AI 校對完成：自動修正 {len(applied)} 句，建議 {len(suggested)} 句（請看報告）")
-    return applied, suggested
+    return applied, list(suggested.values()), complete
