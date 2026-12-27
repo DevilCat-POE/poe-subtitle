@@ -21,6 +21,7 @@ import poe_translate as T
 say = T.say
 MIN_CHAPTERS = 3        # YouTube：少於 3 段不會顯示章節
 MIN_GAP = 10            # YouTube：每段至少 10 秒
+LONG_GAP = 30           # 5 分鐘以上的影片：不到 30 秒的段落太碎，也合併
 MAX_CHAPTERS = 20
 TITLE_MAX = 10          # 標題字數（兩個英數字算一個字）
 PART = 2500             # 很長的直播分段送，每段的字幕句數
@@ -86,6 +87,10 @@ def first_number(path):
     return None
 
 
+def min_gap(end):
+    return LONG_GAP if end >= 300 else MIN_GAP
+
+
 # ───────────── AI ─────────────
 def target(minutes):
     """這個長度建議切幾段（下限, 上限）。"""
@@ -93,10 +98,10 @@ def target(minutes):
     return max(MIN_CHAPTERS, min(10, round(minutes / 4))), hi
 
 
-def build_prompt(cues, times, names, title, count, problem=""):
+def build_prompt(cues, times, names, title, count, gap, problem=""):
     items = "\n".join(f"{c['id']}\t{fmt(t[0])}\t{c['zh']}" for c, t in zip(cues, times))
     p = (f"影片名稱：{title}\n本片名詞：{'、'.join(names) or '（無）'}\n"
-         f"大約切 {count[0]} 到 {count[1]} 段，以主題為準。\n\n字幕：\n{items}")
+         f"大約切 {count[0]} 到 {count[1]} 段，以主題為準；每段至少 {gap} 秒，太短的跟前後合成一段，標題寫佔時間最多的主題。\n\n字幕：\n{items}")
     return p + (f"\n\n上一次的回答有問題，請修正後重新回傳完整的 JSON：\n{problem}" if problem else "")
 
 
@@ -136,7 +141,8 @@ def ask(call, prompt, wait=time.sleep):
 
 # ───────────── 整理章節 ─────────────
 def tidy(rows, starts, end):
-    """rows=[(字幕編號, 標題)] → [(秒數, 標題)]：時間查字幕、第一段改成 0:00、不到 10 秒的合併。"""
+    """rows=[(字幕編號, 標題)] → [(秒數, 標題)]：時間查字幕、第一段改成 0:00、太短的合併。"""
+    gap = min_gap(end)
     marks = {}
     for i, title in sorted(rows, key=lambda r: r[0]):
         if i in starts and title:
@@ -147,7 +153,7 @@ def tidy(rows, starts, end):
     marks[0] = (0, marks[0][1])
     out = []
     for k, (t, title) in enumerate(marks):
-        if out and t - out[-1][0] < MIN_GAP:
+        if out and t - out[-1][0] < gap:
             nxt = marks[k + 1][0] if k + 1 < len(marks) else end
             if nxt - t > t - out[-1][0]:                 # 留下講得比較久的那個標題
                 out[-1] = (out[-1][0], title)
@@ -155,15 +161,15 @@ def tidy(rows, starts, end):
             continue                                     # 連續同名就是同一段
         else:
             out.append((t, title))
-    if len(out) > 1 and end - out[-1][0] < MIN_GAP:      # 最後一段太短，併進前一段
+    if len(out) > 1 and end - out[-1][0] < gap:      # 最後一段太短，併進前一段
         out.pop()
     return out
 
 
-def problems(chapters):
+def problems(chapters, gap=MIN_GAP):
     out = []
     if len(chapters) < MIN_CHAPTERS:
-        out.append(f"- 有效的段落只有 {len(chapters)} 段，至少要 {MIN_CHAPTERS} 段，每段至少 {MIN_GAP} 秒")
+        out.append(f"- 有效的段落只有 {len(chapters)} 段，至少要 {MIN_CHAPTERS} 段，每段至少 {gap} 秒")
     out += [f"- 標題「{t}」超過 {TITLE_MAX} 個字，請縮短" for _, t in chapters if title_len(t) > TITLE_MAX]
     return out
 
@@ -176,7 +182,7 @@ def make_chapters(cues, names, title, call, progress=say, wait=time.sleep):
     if len(parts) > 1 and len(parts[-1][0]) < PART // 4:           # 最後剩一小段就併進前一份
         tail = parts.pop()
         parts[-1] = (parts[-1][0] + tail[0], parts[-1][1] + tail[1])
-    full = target(end / 60)
+    full, gap = target(end / 60), min_gap(end)
     rows = []
     for n, (cs, ts) in enumerate(parts):
         progress(f"時間軸進度 {n}/{len(parts)}")
@@ -184,11 +190,11 @@ def make_chapters(cues, names, title, call, progress=say, wait=time.sleep):
             count = full
         else:
             count = (2, max(2, MAX_CHAPTERS // len(parts)))
-        got = ask(call, build_prompt(cs, ts, names, title, count), wait)
-        bad = problems(tidy(got, starts, end)) if len(parts) == 1 else \
+        got = ask(call, build_prompt(cs, ts, names, title, count, gap), wait)
+        bad = problems(tidy(got, starts, end), gap) if len(parts) == 1 else \
             [b for b in problems([(0, t) for _, t in got]) if "標題" in b]
         if bad:                                                    # 只重問一次，還是不行就留著並提醒
-            again = ask(call, build_prompt(cs, ts, names, title, count, "\n".join(bad)), wait)
+            again = ask(call, build_prompt(cs, ts, names, title, count, gap, "\n".join(bad)), wait)
             new = tidy(again, starts, end) if len(parts) == 1 else again
             if len(new) >= min(MIN_CHAPTERS, len(got)):
                 got = again

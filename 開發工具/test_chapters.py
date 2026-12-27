@@ -55,6 +55,11 @@ class ChapterTest(unittest.TestCase):
         got, _ = run(cues(60), reply((1, "開場"), (20, "過場"), (21, "碑牌"), (40, "打法"), (60, "結尾")))
         self.assertEqual(got, [(0, "開場"), (95, "碑牌"), (195, "打法")])
 
+    def test_long_video_merges_under_30_seconds(self):
+        cs = cues(120)                                             # 10 分鐘
+        got, _ = run(cs, reply((1, "開場"), (40, "大師"), (43, "停屍間"), (80, "打法")))
+        self.assertEqual(got, [(0, "開場"), (195, "停屍間"), (395, "打法")])
+
     def test_unknown_id_and_order(self):
         got, _ = run(cues(60), reply((40, "打法"), (999, "亂編"), (1, "開場"), (20, "碑牌")))
         self.assertEqual([t for _, t in got], ["開場", "碑牌", "打法"])
