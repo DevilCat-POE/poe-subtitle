@@ -1,6 +1,6 @@
 {
-  "version": "0.1.73",
-  "notes": "AI 校對會看影片名稱、本片名詞與可能聽錯的提示，並看兩遍；自動抓本片名詞；校正報告變短。",
+  "version": "0.1.74",
+  "notes": "丟 SRT 進來可以按「產生時間軸」，用 AI 做出 YouTube 章節；含 v0.1.73 的 AI 校對加強。",
   "obsolete": [
     "SubtitleAI_Studio.exe",
     "啟動字幕工具.bat",
