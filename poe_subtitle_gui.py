@@ -152,6 +152,20 @@ def open_path(p):
         subprocess.Popen(["xdg-open", p])
 
 
+def fix_vocab_path(cfg, base=BASE):
+    """工具搬過資料夾時，設定還會指到舊資料夾的詞庫：程式一直更新、詞庫卻停在搬家那天，個人詞庫也讀不到。
+    內建詞庫（同檔名）一律用工具旁邊這一份；自己選的其他檔名才保留。回傳被換掉的舊路徑，沒換就是空字串。"""
+    own, now = Path(base) / VOCAB_NAME, cfg.get("vocab") or ""
+    if not own.exists():
+        if not now or not Path(now).exists():
+            cfg["vocab"] = ""
+        return ""
+    if now and Path(now).exists() and Path(now).name != VOCAB_NAME:
+        return ""
+    cfg["vocab"] = str(own)
+    return now if now and Path(now).exists() and Path(now).resolve() != own.resolve() else ""
+
+
 class Settings(dict):
     DEFAULTS = {"game": "poe", "model": "large-v3", "lang": "auto", "offset": 0.2, "cjk_width": 16,
                 "vocab": "", "auto_update": True, "skip_version": "", "geometry": "", "ui_zoom": 1.15}
@@ -197,8 +211,7 @@ class App(_Root):
                        frac=0.0, total=None, t0=None, pos0=0.0, result=None, error=None, cancelled=False,
                        dragging=False, update=None, upd_state="", upd_text="", upd_frac=0.0, banner=True,
                        out_path="")
-        if not self.cfg.get("vocab") or not Path(self.cfg["vocab"]).exists():
-            self.cfg["vocab"] = str(BASE / VOCAB_NAME) if (BASE / VOCAB_NAME).exists() else ""
+        self.old_vocab = fix_vocab_path(self.cfg)
 
         self._fonts()
         self._icons()
@@ -216,6 +229,9 @@ class App(_Root):
         self._make_log()
         self._make_keywords()
         self.after(10, self._dark_titlebar)
+        if self.old_vocab:
+            self.cfg.save()
+            self.say(f"（詞庫原本指到舊資料夾，已改用工具旁邊的最新詞庫。舊的位置：{self.old_vocab}）\n", "warn")
 
         if HAS_DND:
             try:

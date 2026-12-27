@@ -1372,6 +1372,7 @@ def main(argv=None):
             out = out / folder
     out.mkdir(parents=True, exist_ok=True)
     vocab = Vocab(args.vocab, args.game)
+    print(f"詞庫：{Path(args.vocab).resolve()}（自動替換 {len(vocab.auto)} 條）")
     _PROTECT.update(vocab.protect)
     _PROTECT.update(v[0] for v in vocab.auto.values() if re.fullmatch(f"[{CJK}]{{2,8}}", v[0]))
     conv = get_converter()
@@ -1487,7 +1488,9 @@ def main(argv=None):
     write_srt(cues, out / f"{stem} 字幕.srt", args.snap_gap)
     if ext not in (".srt", ".sbv", ".vtt"):            # 原文與工具字幕自動存進原文庫，之後人工版就能對回來
         poe_archive.archive(stem, src if ext == ".json" else out / f"{stem} 原文.json",
-                            out / f"{stem} 字幕.srt", sp if script else None)
+                            out / f"{stem} 字幕.srt", sp if script else None,
+                            {"版本": VERSION, "詞庫規則數": len(vocab.auto), "關鍵字": "、".join(keywords),
+                             "AI 校對": "有" if ai and ai[2] else "沒有"})
     write_review(out / f"{stem} 字幕.review.txt", auto_log, flags, issues, stem, ai)
     print(f"完成：{len(cues)} 句字幕，自動替換 {len(auto_log)} 處，待確認 {len(flags) + len(issues)} 項。")
     print(f"輸出資料夾：{out.resolve()}")
