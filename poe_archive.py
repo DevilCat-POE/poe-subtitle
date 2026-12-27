@@ -31,7 +31,7 @@ def _safe(name):
     return re.sub(r'[\\/:*?"<>|]', "_", name).strip() or "未命名"
 
 
-def archive(stem, json_path=None, srt_path=None, script_path=None):
+def archive(stem, json_path=None, srt_path=None, script_path=None, info=None):
     """把這次的原文、工具字幕、講稿存進原文庫。失敗不影響產生字幕。"""
     try:
         d = ARCHIVE / _safe(stem)
@@ -43,7 +43,7 @@ def archive(stem, json_path=None, srt_path=None, script_path=None):
         if script_path and Path(script_path).exists():
             shutil.copy2(script_path, d / "講稿.txt")
         (d / "資訊.json").write_text(json.dumps(
-            {"影片": stem, "時間": time.strftime("%Y-%m-%d %H:%M")}, ensure_ascii=False), encoding="utf-8")
+            {"影片": stem, "時間": time.strftime("%Y-%m-%d %H:%M"), **(info or {})}, ensure_ascii=False), encoding="utf-8")
         return d
     except Exception as e:                       # noqa: BLE001
         print(f"提醒：存進原文庫失敗（{e}），不影響字幕。")
@@ -116,6 +116,15 @@ def diff_summary(tool_srt, manual_srt):
     return "\n".join(lines) + "\n"
 
 
+def _made_with(d):
+    """當初產生字幕時的版本、詞庫、關鍵字，量成效時才知道是用什麼條件做的（舊的原文庫沒有記，就不寫）。"""
+    try:
+        info = json.loads((d / "資訊.json").read_text(encoding="utf-8"))
+    except Exception:                            # noqa: BLE001
+        return ""
+    return "".join(f"產生字幕時的{k}：{info[k] or '（沒有填）'}\n" for k in ("版本", "詞庫規則數", "關鍵字", "AI 校對") if k in info)
+
+
 def make_pack(manual_srt, srt_text, out_dir, script_path=None, version=""):
     """人工改好的 SRT → 學習包 zip。找不到原文就回傳 None。"""
     d, score = find_match(srt_text)
@@ -134,5 +143,5 @@ def make_pack(manual_srt, srt_text, out_dir, script_path=None, version=""):
             if summ:
                 z.writestr("校正差異.txt", summ)
         z.writestr("說明.txt", f"影片：{d.name}\n原文吻合度：{score:.0%}\n字幕工具 v{version}\n"
-                               f"產生時間：{time.strftime('%Y-%m-%d %H:%M')}\n")
+                               f"產生時間：{time.strftime('%Y-%m-%d %H:%M')}\n" + _made_with(d))
     return out, score

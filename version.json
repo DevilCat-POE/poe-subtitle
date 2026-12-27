@@ -1,6 +1,6 @@
 {
-  "version": "0.1.70",
-  "notes": "加入 1224 裂痕影片詞庫約 35 條（胎贈、孵項鍊、守家裂痕、換界石等）。",
+  "version": "0.1.74",
+  "notes": "丟 SRT 進來可以按「產生時間軸」，用 AI 做出 YouTube 章節；修正一直讀到舊詞庫的問題；AI 校對加強；校正報告變短。",
   "obsolete": [
     "SubtitleAI_Studio.exe",
     "啟動字幕工具.bat",

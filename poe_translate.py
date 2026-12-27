@@ -216,21 +216,21 @@ def _post(url, body, headers, timeout=180):
         return json.loads(r.read().decode("utf-8"))
 
 
-def call_ai(provider, key, model, prompt):
+def call_ai(provider, key, model, prompt, system=SYSTEM):
     if provider == "claude":
-        body = {"model": model, "max_tokens": 8000, "temperature": 0.3, "system": SYSTEM,
+        body = {"model": model, "max_tokens": 8000, "temperature": 0.3, "system": system,
                 "messages": [{"role": "user", "content": prompt}]}
         d = _post(PROVIDERS["claude"]["url"], body, {"x-api-key": key, "anthropic-version": "2023-06-01"})
         return "".join(b.get("text", "") for b in d.get("content", []) if b.get("type") == "text")
     if provider == "gemini":
         url = PROVIDERS["gemini"]["url"].format(model=model)
-        body = {"systemInstruction": {"parts": [{"text": SYSTEM}]},
+        body = {"systemInstruction": {"parts": [{"text": system}]},
                 "contents": [{"role": "user", "parts": [{"text": prompt}]}],
                 "generationConfig": {"temperature": 0.3, "responseMimeType": "application/json"}}
         d = _post(url, body, {"x-goog-api-key": key})
         return "".join(p.get("text", "") for p in d["candidates"][0]["content"]["parts"])
     body = {"model": model, "temperature": 0.3, "response_format": {"type": "json_object"},
-            "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}]}
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}
     d = _post(PROVIDERS[provider]["url"], body, {"Authorization": "Bearer " + key})
     return d["choices"][0]["message"]["content"]
 
@@ -315,6 +315,16 @@ def translate(cues, tr, progress=say):
     return results
 
 
+def out_folder(src, out_dir=""):
+    """回傳 (影片名稱, 輸出資料夾)：每支影片放自己的資料夾。"""
+    stem = re.sub(r"\s*(字幕|繁中|中文)$", "", src.stem)
+    folder = re.sub(r'[\\/:*?"<>|]', "_", stem).rstrip(" .") or "未命名"
+    if src.parent.name == folder:                       # 字幕已經在自己的影片資料夾裡 → 結果就放旁邊
+        return stem, src.parent
+    out = Path(out_dir) if out_dir else src.parent / "字幕輸出"
+    return stem, out if out.name == folder else out / folder
+
+
 def main():
     ap = argparse.ArgumentParser(description="SRT 中文 → 英文")
     ap.add_argument("srt")
@@ -357,14 +367,7 @@ def main():
         if note:
             notes.append(c)
 
-    stem = re.sub(r"\s*(字幕|繁中|中文)$", "", src.stem)
-    folder = re.sub(r'[\\/:*?"<>|]', "_", stem).rstrip(" .") or "未命名"
-    if src.parent.name == folder:                       # 字幕已經在自己的影片資料夾裡 → 英文就放旁邊
-        out = src.parent
-    else:
-        out = Path(args.out_dir) if args.out_dir else src.parent / "字幕輸出"
-        if out.name != folder:
-            out = out / folder
+    stem, out = out_folder(src, args.out_dir)
     out.mkdir(parents=True, exist_ok=True)
     en_path = out / f"{stem} 英文.srt"
     write_srt(en_path, cues, lambda c: wrap_en(c["en"]))
