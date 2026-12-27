@@ -133,5 +133,36 @@ class PipelineTest(unittest.TestCase):
             self.assertTrue("".join(u[0] for u in ps.apply_keywords(units, m, [], [])).endswith("按下先祖戰吼"))
 
 
+class VocabPathTest(unittest.TestCase):
+    """fix_vocab_path 在圖形介面檔裡，那個檔需要 tkinter；這裡只取出函式來測。"""
+
+    def setUp(self):
+        import ast
+        src = (Path(ps.__file__).with_name("poe_subtitle_gui.py")).read_text(encoding="utf-8")
+        fn = next(n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name == "fix_vocab_path")
+        env = {"Path": Path, "BASE": Path("."), "VOCAB_NAME": "火炬和流亡詞彙庫.csv"}
+        exec(compile(ast.Module([fn], []), "gui", "exec"), env)      # noqa: S102
+        self.fix = env["fix_vocab_path"]
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.new, self.old = Path(t.name) / "新", Path(t.name) / "舊"
+        for d in (self.new, self.old):
+            d.mkdir()
+            (d / "火炬和流亡詞彙庫.csv").write_text("x", encoding="utf-8")
+        (self.old / "我的詞庫.csv").write_text("x", encoding="utf-8")
+
+    def run_fix(self, path):
+        cfg = {"vocab": str(path) if path else ""}
+        return self.fix(cfg, self.new), Path(cfg["vocab"])
+
+    def test_paths(self):
+        own, stale, mine = self.new / "火炬和流亡詞彙庫.csv", self.old / "火炬和流亡詞彙庫.csv", self.old / "我的詞庫.csv"
+        self.assertEqual(self.run_fix(stale), (str(stale), own))            # 舊資料夾的內建詞庫 → 換掉
+        self.assertEqual(self.run_fix(own), ("", own))
+        self.assertEqual(self.run_fix(""), ("", own))
+        self.assertEqual(self.run_fix(self.old / "不見了.csv"), ("", own))
+        self.assertEqual(self.run_fix(mine), ("", mine))                    # 自己選的其他檔名 → 保留
+
+
 if __name__ == "__main__":
     unittest.main()
