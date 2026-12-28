@@ -764,7 +764,7 @@ class App(_Root):
         show_kw = bool(self.st["file"])
         if show_kw:
             rows.insert(0, ("kw", "本片關鍵字", "", ("本片關鍵字",
-                "這支影片一直提到的遊戲名詞，用頓號或逗號分開\n辨識時會先提示，讀音接近的字會直接改成它\n+影片旁有講稿時，也會自動從講稿抓")))
+                "這支影片一直提到的遊戲名詞，用頓號或逗號分開\n辨識完後，讀音接近的字會直接改成它\n+影片旁有講稿時，也會自動從講稿抓")))
         else:
             self.cv.itemconfigure(self.kw_win, state="hidden")
         for i, (key, lab, val, hint) in enumerate(rows):

@@ -3,6 +3,8 @@
 驗證 AI 校對流程、本片名詞與日文幻聽（樣本自製，AI 用假的回答，不需要金鑰）：
   python 開發工具/test_proof.py
 """
+import contextlib
+import io
 import json
 import sys
 import tempfile
@@ -92,6 +94,26 @@ class ProofTest(unittest.TestCase):
 
 
 class PipelineTest(unittest.TestCase):
+    def test_keywords_never_reach_whisper(self):
+        seen = {}
+
+        def fake(src, args, prompt):
+            seen.update(vars(args), prompt=prompt)
+            return [{"w": c, "s": i * .3, "e": i * .3 + .3, "p": 1.0} for i, c in enumerate("我用球燈杵打王")], "", []
+        keep = ps.transcribe, ps.poe_archive.archive
+        ps.transcribe, ps.poe_archive.archive = fake, lambda *a, **k: None
+        self.addCleanup(lambda: (setattr(ps, "transcribe", keep[0]), setattr(ps.poe_archive, "archive", keep[1])))
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            (t / "詞庫.csv").write_text(HEAD, encoding="utf-8")
+            (t / "片.mp4").write_bytes(b"")
+            with contextlib.redirect_stdout(io.StringIO()):
+                ps.main([str(t / "片.mp4"), "--vocab", str(t / "詞庫.csv"), "--out-dir", str(t), "--flat", "--keywords=囚神杵"])
+            srt = (t / "片 字幕.srt").read_text(encoding="utf-8")
+        self.assertNotIn("囚神杵", seen["prompt"])
+        self.assertNotIn("hotwords", seen)
+        self.assertIn("囚神杵", srt)                       # 辨識完後照樣換回關鍵字
+
     def test_drop_kana(self):
         keep, notes = ps.drop_kana(cues("ご視聴ありがとうございました", "我の最愛", "一般字幕"))
         self.assertEqual([c["text"] for c in keep], ["我の最愛", "一般字幕"])
