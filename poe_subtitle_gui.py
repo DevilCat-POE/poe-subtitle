@@ -124,7 +124,7 @@ TIPS = [
     "把改好的 SRT 丟進來，按「產生時間軸」就有 YouTube 章節可以貼。",
     "第一次使用會下載約 3GB 的辨識模型，之後就不用再等了。",
     "有 NVIDIA 顯示卡會快很多；沒有也能用，只是比較慢。",
-    "完成後記得看「待確認清單」，那些是工具沒把握的地方。",
+    "完成後按「逐項確認」，工具沒把握的地方可以一題一題選。",
     "辨識中可以按「停止」，不會留下半成品字幕。",
     "常常被斷開的詞，加進個人詞庫的「斷句保護」就不會再被拆開。",
 ]
@@ -764,7 +764,7 @@ class App(_Root):
         show_kw = bool(self.st["file"])
         if show_kw:
             rows.insert(0, ("kw", "本片關鍵字", "", ("本片關鍵字",
-                "這支影片一直提到的遊戲名詞，用頓號或逗號分開\n辨識時會先提示，讀音接近的字會直接改成它\n+影片旁有講稿時，也會自動從講稿抓")))
+                "這支影片一直提到的遊戲名詞，用頓號或逗號分開\n辨識完後，讀音接近的字會直接改成它\n+影片旁有講稿時，也會自動從講稿抓")))
         else:
             self.cv.itemconfigure(self.kw_win, state="hidden")
         for i, (key, lab, val, hint) in enumerate(rows):
@@ -871,9 +871,10 @@ class App(_Root):
                 self.button("openrev", x1 - 16 - w, by, x1 - 16, by + 30, "複製時間軸", self.copy_chapters,
                             enabled=bool(st["out_path"]), font="b")
             else:
-                self.button("openrev", x1 - 16 - w, by, x1 - 16, by + 30, "看待確認清單", lambda e: self.open_review(),
-                            enabled=bool(st["out_path"]), font="b",
-                            hint=("待確認清單", "工具沒把握的詞、疑似重複或漏字的地方\n建議對照影片聽一下原音"))
+                self.button("openrev", x1 - 16 - w, by, x1 - 16, by + 30, "逐項確認" if mode != "translate" else "看待確認清單",
+                            lambda e: self.open_confirm(), enabled=bool(st["out_path"]), font="b",
+                            hint=("待確認的地方", "一題一題選，或是自己打，選了直接存進 SRT\n可以按「聽原音」對照") if mode != "translate" else
+                            ("待確認清單", "AI 沒有把握的翻譯"))
             return
         if st["busy"]:
             self.text(cx, y, st["stage"] or "處理中…", font="b", fill=GOLD)
@@ -1151,6 +1152,15 @@ class App(_Root):
     def open_review(self):
         if self.st["out_path"] and Path(self.st["out_path"]).exists():
             open_path(self.st["out_path"])
+
+    def open_confirm(self):
+        """打開逐項確認的視窗；翻譯沒有選擇題，照舊打開報告。"""
+        srt = Path(re.sub(r"\.review\.txt$", ".srt", self.st["out_path"]))
+        if self.st.get("mode") == "translate" or not srt.exists():
+            return self.open_review()
+        media = [self.st["file"]] if self.st["kind"] in ("video", "audio") and self.st["file"] else []
+        subprocess.Popen([sys.executable, str(BASE / "poe_confirm_web.py"), str(srt), *media], cwd=str(BASE),
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
     # ───────────── 設定 ─────────────
     @staticmethod

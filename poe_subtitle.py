@@ -36,7 +36,7 @@ try:
 except Exception:                      # 讀音比對是加分功能，缺檔或缺套件就略過
     poe_phonetic = None
 
-VERSION = "0.1.74"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
+VERSION = "0.1.76"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
 
 CJK = r"一-鿿"
 CJK_RE = re.compile(f"[{CJK}]")
@@ -151,19 +151,9 @@ class Vocab:
                 ok.add(z)
         return ok
 
-    def prompt(self, lang="auto", limit=40, keywords=()):
+    def prompt(self, lang="auto", limit=40):
         """英文／自動模式用純英文提示（中文提示會讓 Whisper 把英文硬翻成中文）。
-        有本片關鍵字時排在最前面，總長度不超過原本的提示詞，擠掉後面的通用詞。"""
-        if not keywords:
-            return self._prompt(lang, limit)
-        head = "本片名詞：" + "、".join(keywords) + "。"
-        cap = len(self._prompt(lang, limit))
-        n = limit
-        while n > 0 and len(head) + len(self._prompt(lang, n)) > cap:
-            n -= 1
-        return (head + self._prompt(lang, n))[:cap]
-
-    def _prompt(self, lang, limit):
+        不放本片關鍵字：實測三支影片，把關鍵字交給 Whisper 會整句漏掉、重複，錯字反而變成兩倍多。"""
         if str(lang).lower() == "zh":
             seen, out = set(), []
             for t in self.prompt_terms:
@@ -1175,8 +1165,6 @@ def _transcribe_pass(model, audio, args, prompt, lang, strict=False, offset=0.0,
               repetition_penalty=1.3 if strict else 1.05, hallucination_silence_threshold=2.0)
     if strict:
         kw["no_repeat_ngram_size"] = 4
-    if getattr(args, "hotwords", None) and not strict:
-        kw["hotwords"] = args.hotwords     # 每個 30 秒窗都會帶到（舊版 faster-whisper 不支援就自動略過）
     if loose:                              # 補辨識：VAD 會把蓋在音樂／音效下的人聲整段切掉，這裡關掉 VAD，
         kw["vad_filter"] = False           # 也不要因為「判成沒人說話」就整個 30 秒窗丟掉
         kw["no_speech_threshold"] = None
@@ -1352,7 +1340,7 @@ def main(argv=None):
     ap.add_argument("--script", default=None, help="講稿 txt：斷句不變，聽錯的字換成講稿寫法（預設自動找影片旁的「<檔名>.txt」或「<檔名> 講稿.txt」）")
     ap.add_argument("--no-phonetic", action="store_true", help="關閉讀音比對（不要自動抓「讀音相同的一般詞」）")
     ap.add_argument("--no-script", action="store_true", help="就算有講稿也不要套用")
-    ap.add_argument("--keywords", default="", help="本片關鍵字（逗號、頓號、空白分隔）：辨識時提示，讀音接近的直接改成它")
+    ap.add_argument("--keywords", default="", help="本片關鍵字（逗號、頓號、空白分隔）：辨識完後，讀音接近的字直接改成它")
     ap.add_argument("--flat", action="store_true", help="不要替每支影片建資料夾，全部直接放在輸出資料夾")
     ap.add_argument("--no-pack", action="store_true", help="丟 SRT 進來時不要產生學習包")
     ap.add_argument("--pack-only", action="store_true", help="只產生學習包（人工改好的 SRT），不重新校正字幕")
@@ -1405,7 +1393,6 @@ def main(argv=None):
         _PROTECT.update(w for w in keywords if re.fullmatch(f"[{CJK}]{{2,8}}", w))
         if pidx is not None:
             matcher = poe_phonetic.KeywordMatcher(keywords, known, avoid=_WORDS2)
-    args.hotwords = " ".join(keywords) if keywords and not args.no_prompt else None
     kwlog = []
 
     if ext in (".srt", ".sbv", ".vtt"):                 # 只校正既有字幕（SBV／VTT 也會轉成 SRT 輸出）
@@ -1443,9 +1430,7 @@ def main(argv=None):
         else:
             prompt = None
             if not args.no_prompt:
-                prompt = args.prompt or vocab.prompt(args.lang, keywords=keywords)
-                if args.prompt and keywords:
-                    prompt = "本片名詞：" + "、".join(keywords) + "。" + args.prompt
+                prompt = args.prompt or vocab.prompt(args.lang)
             words, txt, notes = transcribe(src, args, prompt)
             (out / f"{stem} 原文.json").write_text(json.dumps(words, ensure_ascii=False), encoding="utf-8")
             (out / f"{stem} 原文.txt").write_text(txt, encoding="utf-8-sig")
@@ -1492,7 +1477,16 @@ def main(argv=None):
                             {"版本": VERSION, "詞庫規則數": len(vocab.auto), "關鍵字": "、".join(keywords),
                              "AI 校對": "有" if ai and ai[2] else "沒有"})
     write_review(out / f"{stem} 字幕.review.txt", auto_log, flags, issues, stem, ai)
-    print(f"完成：{len(cues)} 句字幕，自動替換 {len(auto_log)} 處，待確認 {len(flags) + len(issues)} 項。")
+    import poe_confirm                                   # 它也要用這個檔案的函式，所以用到才載入
+    open_flags = [x for x in flags if x[1] not in _HINT_KINDS] if ai and ai[2] else flags      # AI 看過的提示不用再問
+    if ext not in (".srt", ".sbv", ".vtt"):              # 提示的時間是原音的，字幕有整體延後
+        open_flags = [(t + args.offset, k, m) for t, k, m in open_flags]
+    known_sounds = poe_proof.SoundIndex(known).find if pidx is not None else None
+    todo = poe_confirm.build(cues, open_flags, issues, ai[1] if ai else (), known_sounds)
+    if ext not in (".srt", ".sbv", ".vtt", ".json"):
+        todo["media"] = str(src.resolve())               # 確認時可以聽原音
+    poe_confirm.save(out / f"{stem} 字幕.srt", todo)
+    print(f"完成：{len(cues)} 句字幕，自動替換 {len(auto_log)} 處，待確認 {len(todo['items']) + len(todo['notes'])} 項。")
     print(f"輸出資料夾：{out.resolve()}")
 
 
