@@ -1492,7 +1492,14 @@ def main(argv=None):
                             {"版本": VERSION, "詞庫規則數": len(vocab.auto), "關鍵字": "、".join(keywords),
                              "AI 校對": "有" if ai and ai[2] else "沒有"})
     write_review(out / f"{stem} 字幕.review.txt", auto_log, flags, issues, stem, ai)
-    print(f"完成：{len(cues)} 句字幕，自動替換 {len(auto_log)} 處，待確認 {len(flags) + len(issues)} 項。")
+    import poe_confirm                                   # 它也要用這個檔案的函式，所以用到才載入
+    open_flags = [x for x in flags if x[1] not in _HINT_KINDS] if ai and ai[2] else flags      # AI 看過的提示不用再問
+    if ext not in (".srt", ".sbv", ".vtt"):              # 提示的時間是原音的，字幕有整體延後
+        open_flags = [(t + args.offset, k, m) for t, k, m in open_flags]
+    known_sounds = poe_proof.SoundIndex(known).find if pidx is not None else None
+    todo = poe_confirm.build(cues, open_flags, issues, ai[1] if ai else (), known_sounds)
+    poe_confirm.save(out / f"{stem} 字幕.srt", todo)
+    print(f"完成：{len(cues)} 句字幕，自動替換 {len(auto_log)} 處，待確認 {len(todo['items']) + len(todo['notes'])} 項。")
     print(f"輸出資料夾：{out.resolve()}")
 
 

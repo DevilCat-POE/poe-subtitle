@@ -1,0 +1,223 @@
+# -*- coding: utf-8 -*-
+"""
+逐項確認：把工具沒把握的地方整理成選擇題，選完直接覆蓋 SRT。
+
+給其他工坊的介面呼叫（都用 JSON 溝通，SRT 是「<名稱> 字幕.srt」）：
+  python poe_confirm.py list  "<字幕.srt>"            印出 {"items": [...], "notes": [...]}
+  python poe_confirm.py apply "<字幕.srt>"            從 stdin 讀 [{"id": 1, "text": "選的或是打的整句", "all": false}, ...]
+                                                      text 是空字串＝刪掉這句；all＝其他句的同一個錯字也一起改
+
+每一項：id、start／end（秒）、text（產生時的句子）、now（SRT 裡現在的句子，null＝已刪掉）、why（為什麼要確認）、
+        options（2～3 個：text 整句、note 說明、word 換了什麼、others 其他還有幾句有同一個錯字）、done（選過了沒）
+notes 是沒有字可以選的提醒（某一段沒有字幕、句子過長），只能去聽。
+第一次覆蓋前會把原檔另存成「<名稱> 字幕.備份.srt」，之後不再動它。
+"""
+import json
+import os
+import re
+import shutil
+import sys
+from pathlib import Path
+
+import poe_subtitle as ps
+
+SUFFIX = ".確認.json"
+MAX_OPTIONS = 3                                             # 含「維持原樣」
+_LINE_RE = re.compile(r"^\[([\d:]+)\] (.+)$")
+
+
+def side_path(srt):
+    return Path(srt).with_suffix(SUFFIX)
+
+
+def backup_path(srt):
+    return Path(srt).with_suffix(".備份.srt")
+
+
+def _swap(text, a, b):
+    """把句子裡的 a 換成 b（不分大小寫，字中間有空格也算）。"""
+    return re.sub(r"\s*".join(map(re.escape, re.sub(r"\s", "", a))), lambda _: b, text, flags=re.I)
+
+
+def _find(cues, t, want=None, slack=1.5):
+    """時間 t 附近、而且符合條件的那一句；報告只寫到秒，所以留一點誤差。"""
+    near = [(max(c["start"] - t, t - c["end"], 0), abs(c["start"] - t), i) for i, c in enumerate(cues)
+            if c["start"] - slack <= t <= c["end"] + slack and (want is None or want(c["text"]))]
+    return min(near)[2] if near else None
+
+
+def build(cues, flags, issues, suggested=(), sounds=None):
+    """整理成選擇題，同一句的好幾個疑點合成一題。sounds(句子) → [(聽到的, 可能是)]，用來替低信心的句子找候選。"""
+    found, notes = {}, []
+
+    def item(i):
+        return found.setdefault(i, {"why": [], "opts": [], "drop": False})
+
+    def swap(i, a, b, note):
+        new = _swap(cues[i]["text"], a, b)
+        if new != cues[i]["text"]:
+            item(i)["opts"].append({"text": new, "note": note, "word": [a, b]})
+
+    for t, old, new, why in sorted(suggested):              # AI 看過前後文，排在最前面
+        i = _find(cues, t, lambda x: x == old)
+        if i is not None and new != old:
+            it = item(i)
+            it["why"].append("AI 建議修改，但沒有把握")
+            it["opts"].append({"text": new, "note": "AI 建議" + (f"：{why}" if why else "")})
+    for t, kind, msg in sorted(flags):
+        m = ps._HINT_RE.match(msg)
+        a, b = (m[1] or m[3], m[2] or m[4]) if m else ("", "")
+        i = _find(cues, t, lambda x: a and _swap(x, a, b) != x)
+        if i is None:
+            if not m:
+                notes.append({"start": t, "text": f"{kind}：{msg}"})
+            continue                                        # 有配對卻找不到＝AI 已經改掉了
+        item(i)["why"].append(f"「{a}」可能是「{b}」")
+        swap(i, a, b, kind)
+    for t, kind, msg in sorted(issues):
+        i = _find(cues, t) if kind in ("低信心", "疑似幻聽") else None
+        if i is None:
+            notes.append({"start": t, "text": f"{kind}：{msg}"})
+            continue
+        it = item(i)
+        it["why"].append("辨識沒把握，請聽原音" if kind == "低信心" else "連續重複，可能是幻聽")
+        it["drop"] = True
+        for a, b in (sounds(cues[i]["text"]) if sounds else []):
+            swap(i, a, b, "讀音相近")
+
+    items = []
+    for i in sorted(found):
+        text, it = cues[i]["text"], found[i]
+        opts = [{"text": text, "note": "維持原樣"}]
+        for o in it["opts"]:
+            if len(opts) < MAX_OPTIONS and o["text"] not in [x["text"] for x in opts]:
+                if "word" in o:
+                    o["others"] = sum(_swap(c["text"], *o["word"]) != c["text"] for k, c in enumerate(cues) if k != i)
+                opts.append(o)
+        if it["drop"] and len(opts) < MAX_OPTIONS:
+            opts.append({"text": "", "note": "刪掉這句"})
+        if len(opts) < 2:
+            continue
+        items.append({"id": len(items) + 1, "start": cues[i]["start"], "end": cues[i]["end"], "text": text, "now": text,
+                      "why": list(dict.fromkeys(it["why"])), "options": opts, "done": False})
+    return {"items": items, "notes": sorted(notes, key=lambda n: n["start"])}
+
+
+def _write(path, text):
+    """先寫暫存檔再換過去，中途斷掉不會留下寫一半的檔案。"""
+    tmp = Path(str(path) + ".tmp")
+    tmp.write_text(text, encoding="utf-8", newline="")
+    os.replace(tmp, path)
+
+
+def save(srt, data):
+    _write(side_path(srt), json.dumps(data, ensure_ascii=False, indent=1))
+
+
+def _sec(s):
+    t = 0
+    for p in s.split(":"):
+        t = t * 60 + int(p)
+    return t
+
+
+def from_review(srt):
+    """v0.1.74 以前產生的字幕沒有確認檔，就從 字幕.review.txt 讀回來。"""
+    review = Path(srt).with_suffix(".review.txt")
+    if not review.exists():
+        return {"items": [], "notes": []}
+    cues, part = ps.parse_srt(srt), ""
+    flags, issues, suggested = [], [], []
+    for ln in review.read_text(encoding="utf-8-sig").splitlines():
+        if ln.startswith("## "):
+            part = ln[3:4]
+            continue
+        m = _LINE_RE.match(ln)
+        if not m:
+            continue
+        t, body = _sec(m[1]), m[2]
+        if part == "二" and "：" in body:
+            kind, msg = body.split("：", 1)
+            (flags if kind in ps._HINT_KINDS else issues).append((t, kind, msg))
+        elif part == "四" and " → " in body:
+            i = _find(cues, t, lambda x: body.startswith(x + " → "))
+            if i is not None:
+                old = cues[i]["text"]
+                w = re.match(r"(.+?)(?:（(.*)）)?$", body[len(old) + 3:])
+                suggested.append((t, old, w[1], w[2] or ""))
+    return build(cues, flags, issues, suggested)
+
+
+def _locate(cues, it):
+    """這一項現在是 SRT 的第幾句：時間要對得上。找不到就是使用者在別的軟體刪掉或是改了時間。"""
+    if it["now"] is None:
+        return None
+    return next((i for i, c in enumerate(cues) if abs(c["start"] - it["start"]) < 0.002), None)
+
+
+def load(srt):
+    """讀確認清單，並換成 SRT 裡現在的句子（使用者可能在別的軟體改過）。"""
+    p = side_path(srt)
+    data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else from_review(srt)
+    cues = ps.parse_srt(srt)
+    for it in data["items"]:
+        i = _locate(cues, it)
+        now = cues[i]["text"] if i is not None else None
+        if now != it["now"]:
+            it["now"], it["done"] = now, True
+    return data
+
+
+def apply(srt, picks):
+    """套用選擇並覆蓋 SRT，只動選到的句子，時間軸不變。回傳更新後的清單，加上 changed（改了幾句）。"""
+    srt = Path(srt)
+    data = load(srt)
+    cues = ps.parse_srt(srt)
+    before = [(c["start"], c["text"]) for c in cues]
+    by_id = {it["id"]: it for it in data["items"]}
+    everywhere = []
+    for p in picks:
+        it = by_id[p["id"]]
+        new = " ".join(str(p["text"]).split())
+        i = _locate(cues, it)
+        if i is None and new:                               # 之前刪掉的又選回來
+            cues.append({"start": it["start"], "end": it["end"], "text": new})
+            cues.sort(key=lambda c: c["start"])
+        elif i is not None and new:
+            cues[i]["text"] = new
+        elif i is not None:
+            del cues[i]
+        it["now"], it["done"] = new or None, True
+        if p.get("all"):
+            everywhere += [o["word"] for o in it["options"] if o["text"] == new and "word" in o]
+    kept = {it["start"] for it in data["items"] if it["done"]}  # 選過的句子不會被「一起改」蓋掉
+    for a, b in everywhere:
+        for c in cues:
+            if not any(abs(c["start"] - s) < 0.002 for s in kept):
+                c["text"] = _swap(c["text"], a, b)
+    after = [(c["start"], c["text"]) for c in cues]
+    if after != before:
+        if not data.get("backup"):                          # 重新產生字幕後清單是新的，備份也跟著換成新的原檔
+            shutil.copy2(srt, backup_path(srt))
+            data["backup"] = True
+        _write(srt, "".join(f"{n}\r\n{ps.fmt_srt(c['start'])} --> {ps.fmt_srt(c['end'])}\r\n"
+                            + c["text"].replace("\n", "\r\n") + "\r\n\r\n" for n, c in enumerate(cues, 1)))
+    for it in data["items"]:                                # 被「一起改」改到的項目也要更新
+        i = _locate(cues, it)
+        if i is not None and cues[i]["text"] != it["now"]:
+            it["now"], it["done"] = cues[i]["text"], True
+    save(srt, data)
+    data["changed"] = len({t for t, _ in set(before) ^ set(after)})
+    return data
+
+
+def main(argv=None):
+    a = sys.argv[1:] if argv is None else argv
+    if len(a) != 2 or a[0] not in ("list", "apply"):
+        sys.exit(__doc__)
+    data = load(a[1]) if a[0] == "list" else apply(a[1], json.loads(sys.stdin.buffer.read().decode("utf-8")))
+    sys.stdout.buffer.write(json.dumps(data, ensure_ascii=False).encode("utf-8"))
+
+
+if __name__ == "__main__":
+    main()
