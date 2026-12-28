@@ -90,6 +90,20 @@ class ConfirmTest(unittest.TestCase):
         d = pc.load(self.srt)
         self.assertEqual([it["options"][-1]["text"] for it in d["items"]], ["今天玩侍從", "埋藏之刃很痛", ""])
 
+    def test_old_output_already_fixed_by_hand(self):
+        pc.side_path(self.srt).unlink()
+        ps.write_review(self.srt.with_suffix(".review.txt"), [], self.flags, self.issues, "測試", ([], self.ai, False))
+        s = self.srt.read_text(encoding="utf-8")
+        for a, b in ((LINES[0], "今天玩侍從"), (LINES[1], "這個侍從很強"), (LINES[2], "埋藏之刃很痛"), (LINES[3], "謝謝收看")):
+            s = s.replace(a, b)
+        self.srt.write_text(s, encoding="utf-8")
+        self.assertEqual(pc.load(self.srt)["items"], [])                   # 改好的不再問
+
+    def test_same_word_in_neighbouring_lines(self):
+        cues = [{"start": i * 1.0, "end": i + .9, "text": x} for i, x in enumerate(("四重和四重", "四重", "好"))]
+        d = pc.build(cues, [(t, "疑似遊戲名詞", "四重 → 侍從？") for t in (.2, .7, .9)], [])
+        self.assertEqual([it["options"][1]["text"] for it in d["items"]], ["侍從和侍從", "侍從"])
+
     def test_command_line(self):
         def run(cmd, inp=""):
             r = subprocess.run([sys.executable, str(ROOT / "poe_confirm.py"), cmd, str(self.srt)],

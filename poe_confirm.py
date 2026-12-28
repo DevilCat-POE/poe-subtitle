@@ -23,6 +23,9 @@ import poe_subtitle as ps
 
 SUFFIX = ".確認.json"
 MAX_OPTIONS = 3                                             # 含「維持原樣」
+# 跟 poe_subtitle 的 _HINT_KINDS、_HINT_RE 相同；自己留一份，舊版字幕工坊（v0.1.72 以前沒有這兩個）也能用
+_HINT_KINDS = ("待確認詞", "疑似遊戲名詞", "疑似詞條(差一字)", "疑似詞條(同音)")
+_HINT_RE = re.compile(r"^「(.+?)」(?:可能是|→)「(.+?)」|^(.+?) → (.+?)？$")
 _LINE_RE = re.compile(r"^\[([\d:]+)\] (.+)$")
 
 
@@ -39,10 +42,10 @@ def _swap(text, a, b):
     return re.sub(r"\s*".join(map(re.escape, re.sub(r"\s", "", a))), lambda _: b, text, flags=re.I)
 
 
-def _find(cues, t, want=None, slack=1.5):
+def _find(cues, t, want=None, slack=1.5, skip=()):
     """時間 t 附近、而且符合條件的那一句；報告只寫到秒，所以留一點誤差。"""
     near = [(max(c["start"] - t, t - c["end"], 0), abs(c["start"] - t), i) for i, c in enumerate(cues)
-            if c["start"] - slack <= t <= c["end"] + slack and (want is None or want(c["text"]))]
+            if c["start"] - slack <= t <= c["end"] + slack and (want is None or want(c["text"])) and i not in skip]
     return min(near)[2] if near else None
 
 
@@ -64,14 +67,18 @@ def build(cues, flags, issues, suggested=(), sounds=None):
             it = item(i)
             it["why"].append("AI 建議修改，但沒有把握")
             it["opts"].append({"text": new, "note": "AI 建議" + (f"：{why}" if why else "")})
+    left = {}                                               # 每個疑點在每一句還剩幾個沒對到，附近有好幾句同樣的字才不會都算到同一句
     for t, kind, msg in sorted(flags):
-        m = ps._HINT_RE.match(msg)
+        m = _HINT_RE.match(msg)
         a, b = (m[1] or m[3], m[2] or m[4]) if m else ("", "")
-        i = _find(cues, t, lambda x: a and _swap(x, a, b) != x)
+        used = {i for (i, *pair), n in left.items() if pair == [a, b] and n < 1}
+        i = _find(cues, t, lambda x: a and _swap(x, a, b) != x, skip=used)
         if i is None:
             if not m:
                 notes.append({"start": t, "text": f"{kind}：{msg}"})
             continue                                        # 有配對卻找不到＝AI 已經改掉了
+        flat = [re.sub(r"\s", "", x).lower() for x in (cues[i]["text"], a)]
+        left[i, a, b] = left.get((i, a, b), flat[0].count(flat[1])) - 1
         item(i)["why"].append(f"「{a}」可能是「{b}」")
         swap(i, a, b, kind)
     for t, kind, msg in sorted(issues):
@@ -138,7 +145,13 @@ def from_review(srt):
         t, body = _sec(m[1]), m[2]
         if part == "二" and "：" in body:
             kind, msg = body.split("：", 1)
-            (flags if kind in ps._HINT_KINDS else issues).append((t, kind, msg))
+            said = re.search(r"「(.+)」", msg) if kind in ("低信心", "疑似幻聽", "過寬") else None
+            if said and _find(cues, t, lambda x: said[1] in x.replace("\n", " ")) is None:
+                continue                                    # 產生之後已經改過這一句
+            if kind in _HINT_KINDS:
+                flags.append((t + .7, kind, msg))           # 只寫到秒（平均差半秒），而且還沒加上字幕延後的 0.2 秒
+            else:
+                issues.append((t, kind, msg))
         elif part == "四" and " → " in body:
             i = _find(cues, t, lambda x: body.startswith(x + " → "))
             if i is not None:
