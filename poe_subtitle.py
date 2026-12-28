@@ -36,7 +36,7 @@ try:
 except Exception:                      # 讀音比對是加分功能，缺檔或缺套件就略過
     poe_phonetic = None
 
-VERSION = "0.1.74"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
+VERSION = "0.1.75"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
 
 CJK = r"一-鿿"
 CJK_RE = re.compile(f"[{CJK}]")
@@ -1498,6 +1498,8 @@ def main(argv=None):
         open_flags = [(t + args.offset, k, m) for t, k, m in open_flags]
     known_sounds = poe_proof.SoundIndex(known).find if pidx is not None else None
     todo = poe_confirm.build(cues, open_flags, issues, ai[1] if ai else (), known_sounds)
+    if ext not in (".srt", ".sbv", ".vtt", ".json"):
+        todo["media"] = str(src.resolve())               # 確認時可以聽原音
     poe_confirm.save(out / f"{stem} 字幕.srt", todo)
     print(f"完成：{len(cues)} 句字幕，自動替換 {len(auto_log)} 處，待確認 {len(todo['items']) + len(todo['notes'])} 項。")
     print(f"輸出資料夾：{out.resolve()}")

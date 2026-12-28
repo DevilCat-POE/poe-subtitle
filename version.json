@@ -1,6 +1,6 @@
 {
-  "version": "0.1.74",
-  "notes": "丟 SRT 進來可以按「產生時間軸」，用 AI 做出 YouTube 章節；修正一直讀到舊詞庫的問題；AI 校對加強；校正報告變短。",
+  "version": "0.1.75",
+  "notes": "新功能「逐項確認」：沒把握的地方一題一題選，或是自己打，選了直接存進 SRT，還能聽原音。",
   "obsolete": [
     "SubtitleAI_Studio.exe",
     "啟動字幕工具.bat",

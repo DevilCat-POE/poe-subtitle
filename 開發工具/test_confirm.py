@@ -7,7 +7,10 @@ import json
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -94,6 +97,20 @@ class ConfirmTest(unittest.TestCase):
             return json.loads(r.stdout.decode("utf-8"))
         self.assertEqual(len(run("list")["items"]), 3)
         self.assertEqual(run("apply", json.dumps([{"id": 1, "text": "今天玩侍從"}]))["changed"], 1)
+
+    def test_window_needs_key_and_saves(self):
+        import poe_confirm_web as web
+        s, url = web.make_server(self.srt)
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        self.addCleanup(s.server_close)
+        self.addCleanup(s.shutdown)
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with self.assertRaises(urllib.error.HTTPError):
+            opener.open(url.split("?")[0] + "data")
+        body = json.dumps([{"id": 1, "text": "今天玩侍從"}]).encode()
+        d = json.loads(opener.open(url.replace("/?", "/pick?"), body).read())
+        self.assertEqual((d["changed"], d["items"][0]["after"]), (1, LINES[1]))
+        self.assertEqual(self.texts()[0], "今天玩侍從")
 
 
 if __name__ == "__main__":
