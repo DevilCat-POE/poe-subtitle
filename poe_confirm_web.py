@@ -40,6 +40,7 @@ button{cursor:pointer}button:hover{border-color:var(--gold)}button:focus-visible
 .op[aria-pressed=true]{background:#3a2a16;border-color:var(--gold)}
 .ed{display:flex;gap:12px;align-items:center;margin-top:6px;padding-left:14px;border:1px solid var(--goldhi);background:#3a2a16}.ed kbd{font:inherit;color:var(--golddim)}.ed input[type=text]{flex:1;min-width:0;font-size:18px;border:0;background:none;padding:6px 0;outline:0}.ed button{border-width:0 0 0 1px}
 .own{display:flex;gap:8px;margin-top:6px}.own input{flex:1;font-size:18px;min-width:0}.own input.picked{background:#3a2a16;border-color:var(--gold)}
+.join{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}.join button{font-size:14px;min-height:36px}.join button[aria-pressed=true]{background:#3a2a16;border-color:var(--gold);color:var(--goldhi)}.join span{color:var(--goldhi)}
 label.all{display:flex;gap:8px;align-items:center;margin-top:8px;font-size:14px}label.all input{width:18px;height:18px;accent-color:var(--gold)}
 .notes{color:var(--dim);font-size:15px}.notes h2{font-size:16px;color:var(--gold)}
 </style></head><body><header><h1>字幕逐項確認</h1><span id="left"></span><span id="msg" role="status"></span></header>
@@ -77,6 +78,9 @@ function card(it,n){
  e.append(el("div",{className:"own"},own,el("button",{textContent:"用這句",onclick:send})));
  const w=it.options.find(o=>o.others);
  if(w){const c=el("input",{type:"checkbox",checked:!!alls[it.id],onchange:()=>alls[it.id]=c.checked});e.append(el("label",{className:"all"},c,`選「${w.word[1]}」時，其他 ${w.others} 句的「${w.word[0]}」也一起改`))}
+ if(it.now!==null){const j=el("div",{className:"join"}),b=(side,on,a,z)=>{const x=el("button",{textContent:on?z:a,onclick:()=>join(n,side,!on)});x.setAttribute("aria-pressed",on);j.append(x)};
+  if(it.before!==null)b("prev",it.prev,"↑ 接回上一句","✓ 已接回上一句，按一下拆開");if(it.after!==null)b("next",it.next,"↓ 接到下一句","✓ 已接到下一句，按一下拆開");
+  if(it.line)j.append(el("span",{textContent:"接好的句子："+it.line}));e.append(j)}
  if(it.after)e.append(el("div",{className:"ctx",textContent:"下一句："+it.after}));
  return e}
 function draw(){const L=D.items.filter(i=>!i.done).length;$("left").textContent=!D.items.length?"沒有需要選的地方":L?`還有 ${L} 題，共 ${D.items.length} 題`:`${D.items.length} 題都確認完了`;
@@ -84,7 +88,8 @@ function draw(){const L=D.items.filter(i=>!i.done).length;$("left").textContent=
  if(E)document.querySelectorAll(".it")[E.n].querySelector(".st").textContent=D.items[E.n].done?"✓ 已確認":"";
  $("notes").replaceChildren(...(D.notes.length?[el("h2",{textContent:"另外請聽一下（沒有字可以選）"}),...D.notes.map(n=>el("p",{textContent:clock(n.start)+"　"+n.text}))]:[]))}
 function go(n,scroll=true){if(n<0||n>=D.items.length)return;cur=n;document.querySelectorAll(".it").forEach((e,i)=>e.classList.toggle("on",i===n));if(scroll)document.querySelectorAll(".it")[n].scrollIntoView({block:"nearest"})}
-function pick(n,text,stay){const it=D.items[n];clearTimeout(late[n]);delete late[n];if(E&&E.n===n&&!stay)E=null;q=q.then(async()=>{say("儲存中…");try{const r=await api("/pick",[{id:it.id,text,all:!!alls[it.id]}]);D=r;delete typed[it.id];say(r.changed>1?`已存進 SRT，改了 ${r.changed} 句`:"已存進 SRT");draw();if(!stay)after(n)}catch(x){say("沒有存成功："+x.message,true)}})}
+function join(n,side,on){const it=D.items[n],t=E&&E.n===n?E.input.value:typed[it.id]||"";E=null;pick(n,t.trim()?t:it.now,true,{[side]:on})}   // 打到一半還沒存的字也一起接
+function pick(n,text,stay,more){const it=D.items[n];clearTimeout(late[n]);delete late[n];if(E&&E.n===n&&!stay)E=null;q=q.then(async()=>{say("儲存中…");try{const r=await api("/pick",[{id:it.id,text,all:!!alls[it.id],...more}]);D=r;delete typed[it.id];say(more?(Object.values(more)[0]?"接好了，已存進 SRT":"拆開了，已存進 SRT"):r.changed>1?`已存進 SRT，改了 ${r.changed} 句`:"已存進 SRT");draw();if(!stay)after(n)}catch(x){say("沒有存成功："+x.message,true)}})}
 function play(it){snd.pause();snd=new Audio(`/clip?k=${K}&id=${it.id}`);snd.play().catch(()=>say("這一段聲音放不出來",true))}
 document.onkeydown=v=>{if(v.target.matches("input[type=text]")||v.ctrlKey||v.altKey||v.metaKey||!D)return;const it=D.items[cur];if(!it)return;
  if(/^[1-3]$/.test(v.key)&&it.options[v.key-1])pick(cur,it.options[v.key-1].text);else if(v.key==="ArrowDown")go(cur+1);else if(v.key==="ArrowUp")go(cur-1);else if(v.key===" "&&!v.target.matches("button,input")&&D.media)play(it);else return;v.preventDefault()};
@@ -97,10 +102,11 @@ api("/data").then(d=>{D=d;document.title=d.name+"｜逐項確認";cur=Math.max(0
 def view(srt, media, data=None):
     """清單加上前後句，給畫面用。"""
     data = data or C.load(srt)
-    cues = ps.parse_srt(srt)
+    cues, lines = C.parts(srt, data), ps.parse_srt(srt)
     for it in data["items"]:
-        it["before"] = next((c["text"] for c in reversed(cues) if c["start"] < it["start"] - .002), "")
-        it["after"] = next((c["text"] for c in cues if c["start"] > it["start"] + .002), "")
+        it["before"] = next((c["text"] for c in reversed(cues) if c["start"] < it["start"] - .002), None)
+        it["after"] = next((c["text"] for c in cues if c["start"] > it["start"] + .002), None)
+        it["line"] = next(c["text"] for c in reversed(lines) if c["start"] < it["start"] + .002) if it["prev"] or it["next"] else ""
     return dict(data, name=Path(srt).stem, media=bool(media))
 
 
