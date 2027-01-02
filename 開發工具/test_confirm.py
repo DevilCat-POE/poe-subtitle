@@ -44,6 +44,26 @@ class ConfirmTest(unittest.TestCase):
         self.assertEqual(d["items"][0]["options"][1]["others"], 1)
         self.assertEqual(len(d["notes"]), 1)
 
+    def test_doubts_and_past_fixes_become_items(self):
+        cs = [{"start": i * 2.0, "end": i * 2.0 + 1.9, "text": t} for i, t in enumerate(["仙奴戰王太強", "莫名其妙的怪句", "好句子"])]
+        items = pc.build(cs, [], [], doubts=[(1, [], "不通")], past=[("仙奴戰王", "先祖戰吼")])["items"]
+        self.assertEqual([it["text"] for it in items], ["仙奴戰王太強", "莫名其妙的怪句"])
+        self.assertEqual(items[0]["options"][1]["text"], "先祖戰吼太強")
+        self.assertEqual(len(items[1]["options"]), 1)                   # 猜不出來也要問
+
+    def test_low_confidence_alone_is_not_asked_after_ai(self):
+        cs = [{"start": i * 2.0, "end": i * 2.0 + 1.9, "text": t} for i, t in enumerate(["一切正常", "怪怪的字"])]
+        low = [(0.0, "低信心", "信心 0.1"), (2.0, "低信心", "信心 0.1")]
+        self.assertEqual(len(pc.build(cs, [], low)["items"]), 2)
+        d = pc.build(cs, [], low, doubts=[(1, [], "不通")], low=False)
+        self.assertEqual([it["text"] for it in d["items"]], ["怪怪的字"])
+        self.assertEqual(d["items"][0]["options"][-1]["text"], "")       # 可疑又沒把握的，還是可以整句刪掉
+
+    def test_useless_ai_guesses_are_dropped(self):
+        cs = [{"start": i * 2.0, "end": i * 2.0 + 1.9, "text": t} for i, t in enumerate(["借了三嗓", "你98等下的問題", "賺了28D"])]
+        items = pc.build(cs, [], [], doubts=[(0, ["借了 三嗓？"], ""), (1, ["你九十八等下的問題"], ""), (2, [], "")])["items"]
+        self.assertEqual([[o["text"] for o in it["options"]][1:] for it in items], [[], ["你98等下的問題".replace("98", "90%"), "你九十八等下的問題"], []])
+
     def test_never_more_than_three_options(self):
         d = pc.build(self.cues, [(0.5, "疑似遊戲名詞", f"四重 → {x}？") for x in ("侍從", "試種", "視眾")], [])
         self.assertEqual(len(d["items"][0]["options"]), 3)
@@ -132,6 +152,13 @@ class ConfirmTest(unittest.TestCase):
         pc.apply(self.srt, [{"id": 2, "text": "A 1", "prev": True}, {"id": 2, "text": "A 1", "next": True}])
         self.assertEqual(self.texts(), [LINES[0], LINES[1] + "A 1" + LINES[3], LINES[4]])
         self.assertEqual(pc._glue("PoE", "2"), "PoE 2")
+
+    def test_edit_neighbour_line(self):
+        d = pc.apply(self.srt, [{"at": 8.123, "text": "不是題目也能改"}, {"at": 6.123, "text": "剛好是題目"}])
+        self.assertEqual(self.texts()[3:], ["剛好是題目", "不是題目也能改"])
+        self.assertTrue(d["items"][2]["done"])
+        with self.assertRaises(ValueError):
+            pc.apply(self.srt, [{"at": 99, "text": "x"}])
 
     def test_command_line(self):
         def run(cmd, inp=""):

@@ -28,74 +28,74 @@ PAGE = r"""<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8"><titl
 body{margin:0;background:#0c0a08;color:var(--ink);font:16px/1.55 "Microsoft JhengHei UI","Microsoft JhengHei","Noto Sans TC",sans-serif}
 header{position:sticky;top:0;z-index:1;background:#0c0a08;border-bottom:1px solid var(--golddim);padding:12px 24px;display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center}
 h1{margin:0;font-size:20px;color:var(--gold)}#left{color:var(--goldhi);font-weight:700}#msg{margin-left:auto;color:var(--ok)}#msg.bad{color:#eda26a}
-main{max-width:900px;margin:0 auto;padding:16px 24px 60px}
-.help{color:var(--dim);font-size:14px;margin:0 0 14px}
-.it{background:var(--panel);border:1px solid var(--edge);padding:14px 16px;margin-bottom:12px;scroll-margin:120px 0 40vh}
-.it.on{border-color:var(--gold)}.it.done:not(.on){opacity:.62}
-.top{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap}.top b{color:var(--gold)}.why{color:var(--dim);font-size:14px}.st{margin-left:auto;color:var(--ok);font-size:14px}
-.ctx{color:var(--dim);font-size:14px;margin:8px 0}
-button,input[type=text]{font:inherit;color:inherit;min-height:42px;border:1px solid #5c4a2e;background:#1f1912;padding:6px 14px}
-button{cursor:pointer}button:hover{border-color:var(--gold)}button:focus-visible,input:focus-visible{outline:2px solid var(--goldhi);outline-offset:1px}
-.op{display:flex;width:100%;gap:12px;align-items:center;text-align:left;margin-top:6px}.op kbd{font:inherit;color:var(--golddim)}.op span{flex:1;font-size:18px}.op mark{background:none;color:var(--goldhi);font-weight:700}.op small{color:var(--dim)}
-.op[aria-pressed=true]{background:#3a2a16;border-color:var(--gold)}
-.ed{display:flex;gap:12px;align-items:center;margin-top:6px;padding-left:14px;border:1px solid var(--goldhi);background:#3a2a16}.ed kbd{font:inherit;color:var(--golddim)}.ed input[type=text]{flex:1;min-width:0;font-size:18px;border:0;background:none;padding:6px 0;outline:0}.ed button{border-width:0 0 0 1px}
-.own{display:flex;gap:8px;margin-top:6px}.own input{flex:1;font-size:18px;min-width:0}.own input.picked{background:#3a2a16;border-color:var(--gold)}
-.join{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}.join button{font-size:14px;min-height:36px}.join button[aria-pressed=true]{background:#3a2a16;border-color:var(--gold);color:var(--goldhi)}.join span{color:var(--goldhi)}
-label.all{display:flex;gap:8px;align-items:center;margin-top:8px;font-size:14px}label.all input{width:18px;height:18px;accent-color:var(--gold)}
+main{max-width:900px;margin:0 auto;padding:16px 24px 50vh}
+.help{color:var(--dim);font-size:15px;margin:0 0 14px}.help b{color:var(--ink)}
+.it{background:var(--panel);border:1px solid var(--edge);border-left-width:4px;padding:14px 16px;margin-bottom:14px}
+.it.on{border-color:var(--gold)}.it.done{border-left-color:var(--ok)}
+.top{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.top b{color:var(--gold)}.why{color:var(--dim);font-size:14px}.st{margin-left:auto;color:var(--ok);font-size:14px}
+button,input{font:inherit;color:inherit}
+button{min-height:38px;border:1px solid #5c4a2e;background:#1f1912;padding:5px 14px;cursor:pointer}button:hover{border-color:var(--gold)}button:focus-visible{outline:2px solid var(--goldhi);outline-offset:1px}
+button[aria-pressed=true]{background:#3a2a16;border-color:var(--gold);color:var(--goldhi)}button small{color:var(--dim);margin-left:8px}button mark{background:none;color:var(--goldhi);font-weight:700}
+.ctx{display:flex;gap:8px;align-items:center;color:var(--dim);font-size:15px;margin:6px 0}.ctx input{flex:1;min-width:0;background:none;border:1px solid transparent;padding:3px 8px}.ctx input:hover{border-color:var(--edge)}.ctx input:focus{border-color:var(--gold);outline:0;color:var(--ink);background:#0a0907}
+.main{display:flex;gap:8px}.main input{flex:1;min-width:0;font-size:21px;min-height:50px;padding:6px 12px;background:#0a0907;border:1px solid #5c4a2e}.main input:focus{border-color:var(--goldhi);outline:1px solid var(--goldhi)}
+.next{background:linear-gradient(#6a2618,#4b1a12);border-color:var(--gold);color:#f3dfb3;font-weight:700;white-space:nowrap}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}.row>span{color:var(--dim);font-size:14px}.act button{font-size:14px;min-height:34px}.line{color:var(--goldhi);margin-top:8px}
 .notes{color:var(--dim);font-size:15px}.notes h2{font-size:16px;color:var(--gold)}
 </style></head><body><header><h1>字幕逐項確認</h1><span id="left"></span><span id="msg" role="status"></span></header>
-<main><p class="help">點一句就選它，並且直接存進 SRT；要改字就在那一句上接著打，按 Enter 存好換下一題。快速鍵：1、2、3 選擇，↑↓ 換題，空白鍵聽原音。</p><div id="list"></div><div id="notes" class="notes"></div></main>
+<main><p class="help"><b>大框裡的字就是字幕現在的字，直接改就好，會自動存進 SRT。</b><br>按 Enter 或是「下一題」才會換題，其他動作都停在原地。上一句、下一句也可以點進去改。<span id="f2">F2 聽原音。</span></p><div id="list"></div><div id="notes" class="notes"></div></main>
 <script>
-const K=new URLSearchParams(location.search).get("k"),$=i=>document.getElementById(i);let D,cur=0,snd=new Audio(),q=Promise.resolve();
+// 每一題的畫面只建立一次，之後只更新內容、不重畫，游標和打到一半的字才不會不見
+const K=new URLSearchParams(location.search).get("k"),$=i=>document.getElementById(i);let D,cur=0,snd=new Audio(),q=Promise.resolve(),waiting=0;const C=[];
 const el=(t,p={},...c)=>{const e=Object.assign(document.createElement(t),p);e.append(...c);return e};
 const clock=s=>{s=Math.floor(s);const m=Math.floor(s/60);return(m>59?Math.floor(m/60)+":"+String(m%60).padStart(2,"0"):m)+":"+String(s%60).padStart(2,"0")};
-const say=(t,bad)=>{$("msg").textContent=t;$("msg").className=bad?"bad":""};
+const say=(t,bad)=>{$("msg").textContent=t;$("msg").className=bad?"bad":""},tidy=s=>s.trim().split(/\s+/).join(" ");
 async function api(path,body){const r=await fetch(path+"?k="+K,body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{});const j=await r.json();if(!r.ok)throw Error(j.error);return j}
 function diff(a,b){let i=0,j=0;while(i<a.length&&i<b.length&&a[i]===b[i])i++;while(j<b.length-i&&j<a.length-i&&a[a.length-1-j]===b[b.length-1-j])j++;const s=el("span");s.append(b.slice(0,i));if(b.length-j>i)s.append(el("mark",{textContent:b.slice(i,b.length-j)}));s.append(b.slice(b.length-j));return s}
-const typed={},alls={},late={};let E=null;                       // E：正在原地改的那一句 {n,k,input}
-function caret(ev,box){if(!ev.clientX||!document.caretRangeFromPoint)return null;const c=document.caretRangeFromPoint(ev.clientX,ev.clientY);if(!c||!box.contains(c.startContainer))return null;const p=document.createRange();p.selectNodeContents(box);p.setEnd(c.startContainer,c.startOffset);return p.toString().length}
-function edit(n,k,ev,row){
- const it=D.items[n],o=it.options[k],at=caret(ev,row.querySelector("span")),old=E,box=el("input",{type:"text",value:o.text}),me={n,k,input:box,saved:o.text};box.setAttribute("aria-label","改這一句");
- const next=()=>{E=null;if(box.value.trim()&&box.value!==me.saved)pick(n,box.value);else{redraw(n);after(n)}};
- box.onkeydown=v=>{if(v.isComposing||v.keyCode===229)return;if(v.key==="Enter"){v.preventDefault();next()}else if(v.key==="Escape"){box.value=me.saved;E=null;redraw(n)}};
- box.onblur=()=>{if(E!==me)return;const t=box.value;late[n]=setTimeout(()=>{delete late[n];if(document.activeElement===box)return;if(E===me)E=null;if(t.trim()&&t!==me.saved)pick(n,t,true);else redraw(n)},250)};   // 點到別的地方也會存；等一下再存，才不會吃掉那一下點擊
- E=me;if(old&&old.n!==n&&!late[old.n])redraw(old.n);
- redraw(n,true);const now=document.querySelectorAll(".it")[n].querySelectorAll(".op")[k];
- now.replaceWith(el("div",{className:"ed"},el("kbd",{textContent:k+1}),box,el("button",{textContent:"存好，下一題",onmousedown:v=>v.preventDefault(),onclick:next})));
- box.focus();const p=at??o.text.length;box.setSelectionRange(p,p);pick(n,o.text,true)}
-function redraw(n,force){if(E&&E.n===n&&!force)return;const e=document.querySelectorAll(".it")[n];if(e)e.replaceWith(card(D.items[n],n))}
-function after(n){const nx=D.items.findIndex((x,i)=>i>n&&!x.done);go(nx<0?n:nx)}
-function card(it,n){
- const now=it.now===null?"":it.now,hit=it.options.findIndex(o=>o.text===now),e=el("div",{className:"it"+(it.done?" done":"")+(n===cur?" on":"")});e.dataset.n=n;
- e.onfocusin=e.onclick=()=>go(n,false);
- const top=el("div",{className:"top"},el("b",{textContent:clock(it.start)}),el("span",{className:"why",textContent:it.why.join("；")}));
- if(D.media)top.append(el("button",{textContent:"▶ 聽原音",onclick:()=>play(it)}));
- top.append(el("span",{className:"st",textContent:it.done?"✓ 已確認":""}));e.append(top);
- if(it.before)e.append(el("div",{className:"ctx",textContent:"上一句："+it.before}));
- it.options.forEach((o,k)=>{const b=el("button",{className:"op",onclick:v=>o.text?edit(n,k,v,b):pick(n,"")},el("kbd",{textContent:k+1}),o.text?diff(it.text,o.text):el("span",{textContent:"刪掉這句"}));if(o.text)b.append(el("small",{textContent:o.note}));b.setAttribute("aria-pressed",it.done&&hit===k);e.append(b)});
- const own=el("input",{type:"text",placeholder:"都不是？在這裡打整句，按 Enter",value:typed[it.id]??(it.done&&hit<0?now:""),className:it.done&&hit<0?"picked":""});own.setAttribute("aria-label","自己打這一句");
- const send=()=>{if(own.value.trim())pick(n,own.value)};own.oninput=()=>typed[it.id]=own.value;own.onkeydown=v=>{if(v.key==="Enter"&&!v.isComposing&&v.keyCode!==229)send()};
- e.append(el("div",{className:"own"},own,el("button",{textContent:"用這句",onclick:send})));
- const w=it.options.find(o=>o.others);
- if(w){const c=el("input",{type:"checkbox",checked:!!alls[it.id],onchange:()=>alls[it.id]=c.checked});e.append(el("label",{className:"all"},c,`選「${w.word[1]}」時，其他 ${w.others} 句的「${w.word[0]}」也一起改`))}
- if(it.now!==null){const j=el("div",{className:"join"}),b=(side,on,a,z)=>{const x=el("button",{textContent:on?z:a,onclick:()=>join(n,side,!on)});x.setAttribute("aria-pressed",on);j.append(x)};
-  if(it.before!==null)b("prev",it.prev,"↑ 接回上一句","✓ 已接回上一句，按一下拆開");if(it.after!==null)b("next",it.next,"↓ 接到下一句","✓ 已接到下一句，按一下拆開");
-  if(it.line)j.append(el("span",{textContent:"接好的句子："+it.line}));e.append(j)}
- if(it.after)e.append(el("div",{className:"ctx",textContent:"下一句："+it.after}));
- return e}
-function draw(){const L=D.items.filter(i=>!i.done).length;$("left").textContent=!D.items.length?"沒有需要選的地方":L?`還有 ${L} 題，共 ${D.items.length} 題`:`${D.items.length} 題都確認完了`;
- if($("list").children.length!==D.items.length)$("list").replaceChildren(...D.items.map(card));else D.items.forEach((_,n)=>redraw(n));   // 正在改的那一題不重畫，打到一半的字才不會不見
- if(E)document.querySelectorAll(".it")[E.n].querySelector(".st").textContent=D.items[E.n].done?"✓ 已確認":"";
- $("notes").replaceChildren(...(D.notes.length?[el("h2",{textContent:"另外請聽一下（沒有字可以選）"}),...D.notes.map(n=>el("p",{textContent:clock(n.start)+"　"+n.text}))]:[]))}
-function go(n,scroll=true){if(n<0||n>=D.items.length)return;cur=n;document.querySelectorAll(".it").forEach((e,i)=>e.classList.toggle("on",i===n));if(scroll)document.querySelectorAll(".it")[n].scrollIntoView({block:"nearest"})}
-function join(n,side,on){const it=D.items[n],t=E&&E.n===n?E.input.value:typed[it.id]||"";E=null;pick(n,t.trim()?t:it.now,true,{[side]:on})}   // 打到一半還沒存的字也一起接
-function pick(n,text,stay,more){const it=D.items[n];clearTimeout(late[n]);delete late[n];if(E&&E.n===n&&!stay)E=null;q=q.then(async()=>{say("儲存中…");try{const r=await api("/pick",[{id:it.id,text,all:!!alls[it.id],...more}]);D=r;delete typed[it.id];say(more?(Object.values(more)[0]?"接好了，已存進 SRT":"拆開了，已存進 SRT"):r.changed>1?`已存進 SRT，改了 ${r.changed} 句`:"已存進 SRT");draw();if(!stay)after(n)}catch(x){say("沒有存成功："+x.message,true)}})}
-function play(it){snd.pause();snd=new Audio(`/clip?k=${K}&id=${it.id}`);snd.play().catch(()=>say("這一段聲音放不出來",true))}
-document.onkeydown=v=>{if(v.target.matches("input[type=text]")||v.ctrlKey||v.altKey||v.metaKey||!D)return;const it=D.items[cur];if(!it)return;
- if(/^[1-3]$/.test(v.key)&&it.options[v.key-1])pick(cur,it.options[v.key-1].text);else if(v.key==="ArrowDown")go(cur+1);else if(v.key==="ArrowUp")go(cur-1);else if(v.key===" "&&!v.target.matches("button,input")&&D.media)play(it);else return;v.preventDefault()};
-addEventListener("pagehide",()=>{if(E&&E.input.value.trim()&&E.input.value!==E.saved)fetch("/pick?k="+K,{method:"POST",keepalive:true,body:JSON.stringify([{id:D.items[E.n].id,text:E.input.value}])})});
+function send(p,note){say("儲存中…");waiting++;q=q.then(async()=>{try{const r=await api("/pick",[p]);waiting--;if(!waiting){D=r;refresh()}say(note?note(r):"✓ 已存進 SRT")}catch(x){waiting--;say("沒有存成功："+x.message,true)}})}
+// 一個可以改字的框：離開時自動存，空白不存。box.was 是 SRT 裡現在的字
+function field(save,leave){const box=el("input",{type:"text",spellcheck:false,autocomplete:"off"});let ended=0;
+ box.keep=()=>{const t=tidy(box.value);if(!t){box.value=box.was;return false}if(t===box.was)return false;save(t);return true};
+ box.put=t=>{if(document.activeElement===box&&tidy(box.value)!==box.was)return;if(box.value!==t&&tidy(box.value)!==t)box.value=t;box.was=t};   // 正在打字就不動它
+ box.onblur=()=>box.keep();box.addEventListener("compositionend",()=>ended=Date.now());
+ box.onkeydown=v=>{if(v.isComposing||v.keyCode===229||Date.now()-ended<60)return;                                          // 選字中的 Enter、上下鍵是輸入法的
+  if(v.key==="Escape"){box.value=box.was;v.preventDefault()}else if(["Enter","ArrowUp","ArrowDown"].includes(v.key)){v.preventDefault();leave(v.key)}};
+ return box}
+function build(it,n){
+ const c={},pick=(text,more,note)=>send({id:it.id,text,...more},note),I=()=>D.items[n];
+ c.box=field(t=>{c.box.was=t;pick(t)},k=>k==="Enter"?c.ok():go(n+(k==="ArrowUp"?-1:1)));c.box.setAttribute("aria-label","這一句的字幕");
+ c.ok=()=>{if(!c.box.keep()&&!I().done){I().done=true;pick(I().now??"")}next(n)};
+ c.set=t=>{c.box.value=t;c.box.was=t;pick(t);c.box.focus()};
+ const ctx=(name,at)=>{const b=field(t=>{b.was=t;send({at:I()[at],text:t})},()=>c.box.focus()),w=el("label",{className:"ctx"},name,b);b.row=w;return b};
+ c.pre=ctx("上一句","before_at");c.post=ctx("下一句","after_at");
+ c.st=el("span",{className:"st"});
+ c.ops=it.options.filter(o=>o.text).map(o=>{const b=el("button",{onclick:()=>c.set(o.text)},diff(it.text,o.text),el("small",{textContent:o.text===it.text?"原句":o.note}));b.o=o;return b});
+ c.all=it.options.filter(o=>o.others).map(o=>{const b=el("button",{textContent:`其他 ${o.others} 句的「${o.word[0]}」也改成「${o.word[1]}」`,onclick:()=>{b.used=true;pick(o.text,{all:true},r=>`✓ 已存進 SRT，改了 ${r.changed} 句`)}});b.o=o;return b});
+ const join=(side,on)=>{const t=tidy(c.box.value)||I().now;c.box.was=t;pick(t,{[side]:on},()=>on?"✓ 接好了，已存進 SRT":"✓ 拆開了，已存進 SRT")};   // 打到一半的字也一起接
+ c.jp=el("button",{onclick:()=>join("prev",!I().prev)});c.jn=el("button",{onclick:()=>join("next",!I().next)});
+ c.del=el("button",{onclick:()=>{if(I().now===null)c.set(it.text);else{c.box.value=c.box.was="";pick("")}}});
+ c.line=el("div",{className:"line"});
+ const top=el("div",{className:"top"},el("b",{textContent:`${n+1}.　${clock(it.start)}`}),el("span",{className:"why",textContent:it.why.join("；")}));
+ if(D.media)top.append(el("button",{textContent:"▶ 聽原音",onclick:()=>play(n)}));top.append(c.st);
+ c.e=el("div",{className:"it"},top,c.pre.row,el("div",{className:"main"},c.box,el("button",{className:"next",textContent:"下一題 ↵",onclick:()=>c.ok()})),c.post.row,
+  el("div",{className:"row",hidden:c.ops.length<2},el("span",{textContent:"換成"}),...c.ops,...c.all),el("div",{className:"row act"},c.jp,c.jn,c.del),c.line);
+ for(const t of["focusin","click"])c.e.addEventListener(t,()=>mark(n),true);return c}   // 先標記再做按鈕的事，按「下一題」才不會又標回來
+function refresh(){D.items.forEach((it,n)=>{const c=C[n],gone=it.now===null;c.e.classList.toggle("done",it.done);c.st.textContent=gone?"已刪掉":it.done?"✓ 已確認":"";
+  c.box.put(it.now??"");c.box.placeholder=gone?"這句已經刪掉，打字就會加回來":"空白不會存；要刪掉請按「刪掉這句」";
+  for(const[b,t]of[[c.pre,it.before],[c.post,it.after]]){b.row.hidden=t===null;b.put(t??"")}
+  c.ops.forEach(b=>b.setAttribute("aria-pressed",b.o.text===it.now));c.all.forEach(b=>b.hidden=b.used||b.o.text!==it.now);
+  c.jp.hidden=gone||it.before===null;c.jn.hidden=gone||it.after===null;c.jp.textContent=it.prev?"✓ 已接回上一句（按一下拆開）":"↑ 接回上一句";c.jn.textContent=it.next?"✓ 已接到下一句（按一下拆開）":"↓ 接到下一句";c.jp.setAttribute("aria-pressed",it.prev);c.jn.setAttribute("aria-pressed",it.next);
+  c.del.textContent=gone?"救回這句":"刪掉這句";c.line.hidden=!it.line;c.line.textContent="接好的句子："+it.line});count()}
+function count(){const L=D.items.filter(i=>!i.done).length;$("left").textContent=!D.items.length?"沒有需要確認的地方":L?`還有 ${L} 題，共 ${D.items.length} 題`:`${D.items.length} 題都確認完了，可以關掉視窗`}
+function mark(n){cur=n;C.forEach((c,i)=>c.e.classList.toggle("on",i===n))}
+function go(n){if(!C[n])return;mark(n);const b=C[n].box;b.focus({preventScroll:true});b.setSelectionRange(b.value.length,b.value.length);C[n].e.scrollIntoView({block:"center"})}
+function next(n){count();const k=D.items.findIndex((x,i)=>i>n&&!x.done),m=k<0?D.items.findIndex(x=>!x.done):k;if(m>=0)go(m)}
+function play(n){snd.pause();snd=new Audio(`/clip?k=${K}&id=${D.items[n].id}`);snd.play().catch(()=>say("這一段聲音放不出來",true))}
+addEventListener("keydown",v=>{if(v.key==="F2"&&D&&D.media&&C[cur]){v.preventDefault();play(cur)}});
+addEventListener("pagehide",()=>{const b=document.activeElement,c=C[cur];if(!c)return;const t=tidy(b.value||""),i=D.items[cur],p=b===c.box?{id:i.id}:b===c.pre?{at:i.before_at}:b===c.post?{at:i.after_at}:null;if(p&&t&&t!==b.was)fetch("/pick?k="+K,{method:"POST",keepalive:true,body:JSON.stringify([{...p,text:t}])})});
 setInterval(()=>api("/ping").catch(()=>say("程式已經結束，請重新打開這個視窗",true)),30000);
-api("/data").then(d=>{D=d;document.title=d.name+"｜逐項確認";cur=Math.max(0,d.items.findIndex(i=>!i.done));draw();go(cur)}).catch(x=>say(x.message,true));
+api("/data").then(d=>{D=d;document.title=d.name+"｜逐項確認";$("f2").hidden=!d.media;C.push(...d.items.map(build));$("list").append(...C.map(c=>c.e));
+ if(d.notes.length)$("notes").append(el("h2",{textContent:"另外請聽一下（沒有字可以改）"}),...d.notes.map(n=>el("p",{textContent:clock(n.start)+"　"+n.text})));
+ refresh();const k=d.items.findIndex(i=>!i.done);if(k>0)go(k);else if(C.length){mark(0);C[0].box.focus({preventScroll:true})}}).catch(x=>say(x.message,true));
 </script></body></html>"""
 
 
@@ -104,8 +104,9 @@ def view(srt, media, data=None):
     data = data or C.load(srt)
     cues, lines = C.parts(srt, data), ps.parse_srt(srt)
     for it in data["items"]:
-        it["before"] = next((c["text"] for c in reversed(cues) if c["start"] < it["start"] - .002), None)
-        it["after"] = next((c["text"] for c in cues if c["start"] > it["start"] + .002), None)
+        for k, c in (("before", next((c for c in reversed(cues) if c["start"] < it["start"] - .002), None)),
+                     ("after", next((c for c in cues if c["start"] > it["start"] + .002), None))):
+            it[k], it[k + "_at"] = (c["text"], c["start"]) if c else (None, None)
         it["line"] = next(c["text"] for c in reversed(lines) if c["start"] < it["start"] + .002) if it["prev"] or it["next"] else ""
     return dict(data, name=Path(srt).stem, media=bool(media))
 

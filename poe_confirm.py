@@ -7,6 +7,7 @@
   python poe_confirm.py apply "<字幕.srt>"            從 stdin 讀 [{"id": 1, "text": "選的或是打的整句", "all": false}, ...]
                                                       text 是空字串＝刪掉這句；all＝其他句的同一個錯字也一起改
                                                       加上 "prev": true 接回上一句、"next": true 接到下一句，false 拆開
+                                                      不是題目的句子用 {"at": 開始秒數, "text": "整句"} 改
 
 每一項：id、start／end（秒）、text（產生時的句子）、now（SRT 裡現在的句子，null＝已刪掉）、why（為什麼要確認）、
         options（2～3 個：text 整句、note 說明、word 換了什麼、others 其他還有幾句有同一個錯字）、done（選過了沒）、
@@ -51,8 +52,18 @@ def _find(cues, t, want=None, slack=1.5, skip=()):
     return min(near)[2] if near else None
 
 
-def build(cues, flags, issues, suggested=(), sounds=None):
-    """整理成選擇題，同一句的好幾個疑點合成一題。sounds(句子) → [(聽到的, 可能是)]，用來替低信心的句子找候選。"""
+_TEN_RE = re.compile(r"(?<![\d.])([2-9])8(?![\d.%萬千百級件DdCc])")    # 28 可能是 20%
+
+
+def _letters(s):
+    """只差標點、空格的寫法不算另一個選項。"""
+    return re.sub(r"[\W_]+", "", s).lower() + "".join(re.findall(r"[%+]", s))
+
+
+def build(cues, flags, issues, suggested=(), sounds=None, doubts=(), past=(), low=True):
+    """整理成選擇題，同一句的好幾個疑點合成一題。doubts：AI 覺得怪的 [(第幾句, 可能的整句, 哪裡怪)]；
+    past：使用者以前改過的 [(聽錯的, 正確的)]；low=False：只是辨識沒把握、沒有其他疑點的句子不問
+    （AI 整份看過時用：實測這種題目 340 題只有 47 題真的有錯，佔掉太多按的次數）。sounds(句子) → [(聽到的, 可能是)]，用來替低信心的句子找候選。"""
     found, notes = {}, []
 
     def item(i):
@@ -69,6 +80,21 @@ def build(cues, flags, issues, suggested=(), sounds=None):
             it = item(i)
             it["why"].append("AI 建議修改，但沒有把握")
             it["opts"].append({"text": new, "note": "AI 建議" + (f"：{why}" if why else "")})
+    for i, c in enumerate(cues):                            # 你以前改過的字又出現了
+        flat = re.sub(r"\s", "", c["text"]).lower()
+        for a, b in past:
+            if a.lower() in flat:
+                item(i)["why"].append(f"你以前把「{a}」改成「{b}」")
+                swap(i, a, b, "你以前改過")
+    for i, texts, why in doubts:
+        it = item(i)
+        it["why"].append("AI 覺得怪怪的" + (f"：{why}" if why else ""))
+        it["ask"] = True
+        text = cues[i]["text"]
+        ten = _TEN_RE.sub(r"\g<1>0%", text)
+        if ten != text:
+            it["opts"].append({"text": ten, "note": "「二十趴」常聽成 28"})
+        it["opts"] += [{"text": x, "note": "AI 猜的"} for x in texts if _letters(x) != _letters(text)]
     left = {}                                               # 每個疑點在每一句還剩幾個沒對到，附近有好幾句同樣的字才不會都算到同一句
     for t, kind, msg in sorted(flags):
         m = _HINT_RE.match(msg)
@@ -88,6 +114,8 @@ def build(cues, flags, issues, suggested=(), sounds=None):
         if i is None:
             notes.append({"start": t, "text": f"{kind}：{msg}"})
             continue
+        if kind == "低信心" and not low and i not in found:
+            continue
         it = item(i)
         it["why"].append("辨識沒把握，請聽原音" if kind == "低信心" else "連續重複，可能是幻聽")
         it["drop"] = True
@@ -105,7 +133,7 @@ def build(cues, flags, issues, suggested=(), sounds=None):
                 opts.append(o)
         if it["drop"] and len(opts) < MAX_OPTIONS:
             opts.append({"text": "", "note": "刪掉這句"})
-        if len(opts) < 2:
+        if len(opts) < 2 and not it.get("ask"):             # AI 猜不出來的也要問，讓你自己打
             continue
         items.append({"id": len(items) + 1, "start": cues[i]["start"], "end": cues[i]["end"], "text": text, "now": text,
                       "why": list(dict.fromkeys(it["why"])), "options": opts, "done": False})
@@ -222,6 +250,15 @@ def apply(srt, picks):
     by_id = {it["id"]: it for it in data["items"]}
     everywhere = []
     for p in picks:
+        if "at" in p:                                       # 上一句、下一句：只改字
+            c = next((c for c in cues if abs(c["start"] - p["at"]) < 0.002), None)
+            if c is None:
+                raise ValueError("找不到這一句，字幕可能在別的軟體改過，請重新打開這個視窗")
+            c["text"] = " ".join(str(p["text"]).split()) or c["text"]
+            for it in data["items"]:
+                if abs(it["start"] - p["at"]) < 0.002:
+                    it["now"], it["done"] = c["text"], True
+            continue
         it = by_id[p["id"]]
         new = " ".join(str(p["text"]).split())
         i = _locate(cues, it)

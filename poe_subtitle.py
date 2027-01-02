@@ -36,7 +36,7 @@ try:
 except Exception:                      # 讀音比對是加分功能，缺檔或缺套件就略過
     poe_phonetic = None
 
-VERSION = "0.1.79"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
+VERSION = "0.1.81"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
 
 CJK = r"一-鿿"
 CJK_RE = re.compile(f"[{CJK}]")
@@ -1345,6 +1345,7 @@ def main(argv=None):
     ap.add_argument("--no-pack", action="store_true", help="丟 SRT 進來時不要產生學習包")
     ap.add_argument("--pack-only", action="store_true", help="只產生學習包（人工改好的 SRT），不重新校正字幕")
     ap.add_argument("--ai-proof", action="store_true", help="AI 校對：用翻譯同一組 AI 金鑰抓剩下的錯字")
+    ap.add_argument("--no-learn", action="store_true", help="這次不要從改過的字幕自動學習")
     ap.add_argument("--ai-provider", default="", help="AI 校對用哪家（deepseek／gemini／openai／claude），預設跟翻譯一樣")
     args = ap.parse_args(argv)
     print('字幕工具 v' + VERSION)
@@ -1359,7 +1360,17 @@ def main(argv=None):
         elif out.name != folder:
             out = out / folder
     out.mkdir(parents=True, exist_ok=True)
-    vocab = Vocab(args.vocab, args.game)
+    vocab, past = Vocab(args.vocab, args.game), []
+    if src.suffix.lower() not in (".srt", ".sbv", ".vtt", ".json") and not args.no_learn:
+        try:                                            # 先把使用者改好的字幕學起來；學不成不可以害字幕產生不出來
+            import poe_learn
+            got = poe_learn.update(args.vocab, vocab.known_terms() | vocab.protect, out, skip_name=poe_archive._safe(stem))
+            past = [(w, z) for w, z, _ in got["pairs"]]
+            if past:
+                vocab = Vocab(args.vocab, args.game)
+                print(f"自動學習：從 {got['videos']} 支改過的字幕學到 {len(past)} 組寫法，其中 {got['auto']} 條直接替換")
+        except Exception as e:                          # noqa: BLE001
+            print(f"提醒：自動學習沒有成功（{e}），不影響字幕。")
     print(f"詞庫：{Path(args.vocab).resolve()}（自動替換 {len(vocab.auto)} 條）")
     _PROTECT.update(vocab.protect)
     _PROTECT.update(v[0] for v in vocab.auto.values() if re.fullmatch(f"[{CJK}]{{2,8}}", v[0]))
@@ -1458,13 +1469,18 @@ def main(argv=None):
         cues, tnotes = drop_tail_hallucination(cues)
         issues = check_cues(cues, max(args.max_width, args.cjk_width) * args.lines, args.max_dur) + dnotes + notes + tnotes + snotes + jnotes
 
-    ai = None
+    ai, doubts, looked = None, [], False
     if args.ai_proof:                                    # AI 校對：抓詞庫沒抓到的錯字
         hints = hints_by_cue(flags, cues, 0.0 if ext in (".srt", ".sbv", ".vtt") else args.offset)
         try:
             ai = poe_proof.proofread(cues, args.vocab, script, args.ai_provider or None,
                                      title=stem if CJK_RE.search(stem) else "", topics=keywords + topics,
-                                     hints=hints, low_conf=LOW_CONF)
+                                     hints=hints, low_conf=LOW_CONF, past=past)
+            if ai[2]:                                       # 修完再看一次，把還是怪怪的句子挑出來問
+                doubts, looked = poe_proof.find_doubts(cues, args.vocab, args.ai_provider or None,
+                                               title=stem if CJK_RE.search(stem) else "", topics=keywords + topics,
+                                               hints=hints, low_conf=LOW_CONF, past=past)
+                print(f"AI 挑出 {len(doubts)} 句可能還有錯，列進逐項確認")
         except Exception as e:                              # noqa: BLE001  AI 校對出錯不可以害字幕產生不出來
             print(f"提醒：AI 校對出錯（{e}），字幕照常產生。")
             ai = [], [], False
@@ -1475,14 +1491,15 @@ def main(argv=None):
         poe_archive.archive(stem, src if ext == ".json" else out / f"{stem} 原文.json",
                             out / f"{stem} 字幕.srt", sp if script else None,
                             {"版本": VERSION, "詞庫規則數": len(vocab.auto), "關鍵字": "、".join(keywords),
-                             "AI 校對": "有" if ai and ai[2] else "沒有"})
+                             "AI 校對": "有" if ai and ai[2] else "沒有",
+                             "字幕": str((out / f"{stem} 字幕.srt").resolve())})      # 之後自動學習要找你改好的那一份
     write_review(out / f"{stem} 字幕.review.txt", auto_log, flags, issues, stem, ai)
     import poe_confirm                                   # 它也要用這個檔案的函式，所以用到才載入
     open_flags = [x for x in flags if x[1] not in _HINT_KINDS] if ai and ai[2] else flags      # AI 看過的提示不用再問
     if ext not in (".srt", ".sbv", ".vtt"):              # 提示的時間是原音的，字幕有整體延後
         open_flags = [(t + args.offset, k, m) for t, k, m in open_flags]
     known_sounds = poe_proof.SoundIndex(known).find if pidx is not None else None
-    todo = poe_confirm.build(cues, open_flags, issues, ai[1] if ai else (), known_sounds)
+    todo = poe_confirm.build(cues, open_flags, issues, ai[1] if ai else (), known_sounds, doubts, past, low=not looked)
     if ext not in (".srt", ".sbv", ".vtt", ".json"):
         todo["media"] = str(src.resolve())               # 確認時可以聽原音
     poe_confirm.save(out / f"{stem} 字幕.srt", todo)

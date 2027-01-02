@@ -55,6 +55,24 @@ class ProofTest(unittest.TestCase):
         for want in ("影片名稱：1221 是從", "低→D", "四重→侍從", "〔辨識沒把握〕"):
             self.assertIn(want, prompts[0])
 
+    def test_past_fixes_reach_prompt(self):
+        cs = cues("仙奴戰王太強了", "今天天氣很好")
+        _, prompts = self.proof(cs, past=[("仙奴戰王", "先祖戰吼")], passes=1)
+        self.assertIn("〔他以前改過：仙奴戰王→先祖戰吼〕", prompts[0])
+
+    def test_doubts(self):
+        cs = cues("你把這個東西 消卸成", "今天天氣很好", "我也是")
+        ans = json.dumps({"ask": [{"id": 1, "options": ["你把這個東西 削切成"], "why": "不成詞"}, {"id": 3, "options": []}, {"id": 99}]})
+        got = poe_proof.find_doubts(cs, self.vocab, call_fn=lambda _: ans)
+        self.assertEqual(got, ([(0, ["你把這個東西 削切成"], "不成詞"), (2, [], "")], True))
+        self.assertEqual(cs[0]["text"], "你把這個東西 消卸成")            # 只問，不改字幕
+
+    def test_doubts_survive_bad_answers(self):
+        def broken(_):
+            raise urllib.error.URLError("沒網路")
+        self.assertEqual(poe_proof.find_doubts(cues("今天"), self.vocab, call_fn=broken), ([], False))
+        self.assertEqual(poe_proof.find_doubts(cues("今天"), self.vocab, call_fn=lambda _: "不是 JSON"), ([], False))
+
     def test_second_pass_knows_first_fixes(self):
         cs = cues("我想吃蘋果排", "蘋果牌很好吃")
         (applied, _, ok), prompts = self.proof(cs, reply((1, "我想吃蘋果派", "", True)), reply((2, "蘋果派很好吃", "", True)))

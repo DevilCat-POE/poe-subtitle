@@ -26,6 +26,7 @@ except Exception:                      # noqa: BLE001  沒有讀音比對就少�
 BATCH = 45
 CTX = 6
 WORKERS = 4
+PAST = 250                             # 以前改過的錯字最多附幾組（新的優先）
 
 SYSTEM = """你是《流亡黯道》（Path of Exile 1／2）繁體中文遊戲影片字幕的校對員。字幕來自台灣實況主「惡魔貓」的口說，由語音辨識產生，已經套過一輪詞庫修正，但還有辨識錯字。
 
@@ -35,6 +36,8 @@ SYSTEM = """你是《流亡黯道》（Path of Exile 1／2）繁體中文遊戲�
 - 有「講稿」時：講稿是他預先寫好的內容，可用來判斷聽錯的字；但他實際多講或少講的字以字幕為準，不要把講稿的句子搬進來。
 - 有「影片名稱」和「本片名詞」時：這支影片大多圍繞這些東西在講，讀音接近的怪詞優先往這些名詞想（名稱本身也可能有同音錯字，例：「是從」其實是「侍從」）。
 - 句子後面的〔可能聽錯：甲→乙〕是程式依讀音找到的線索，大約一半是錯的：文意通才改，原句本來就通順就不要動。
+- 句子後面的〔他以前改過：甲→乙〕是他自己在別的影片改過的字，通常這裡也要改，文意不通才不改。
+- 有「他以前在別的影片改過的錯字」時：同一個詞的其他聽錯寫法也照著修（例：改過「冰蓬→冰噴」，看到「兵噴」「冰捧」也是它）。
 - 句子後面的〔辨識沒把握〕代表這句錯的機率較高，多看一眼；不代表一定有錯。
 - 常見的聽錯規律（看文意判斷）：數字後面的「低／滴／第」是 D（神聖石的單位，例：3滴→3D）；數字後面的「趴／帕／啪」是 %；講裝備時的「池／石／慈／次」常是「詞」（條石→條詞、滿慈→滿詞）；「界」常是「戒」；「暴力加成」是「暴擊加成」；「四重／四種」在講召喚時是「侍從」。
 - 有「本片已修正的錯字」時：其他句子裡同一個詞的其他聽錯寫法也要修。
@@ -54,6 +57,28 @@ SYSTEM = """你是《流亡黯道》（Path of Exile 1／2）繁體中文遊戲�
 - 只列出有修改的句子；全部沒問題就回 {"fix":[]}。
 - "zh" 是修正後的完整那一句（不是只有改的詞），不要包含〔〕提示。
 - 很確定是聽錯時 "sure": true；有點猜的 "sure": false。"""
+
+
+# 修完之後再看一次，專門找「看起來還是怪怪的」句子，做成逐項確認的題目；猜錯沒關係，所以標準比校對寬
+ASK_SYSTEM = """你是《流亡黯道》（Path of Exile 1／2）繁體中文遊戲影片字幕的檢查員。字幕來自台灣實況主「惡魔貓」的口說，由語音辨識產生，已經自動修過一輪，但還剩下不少聽錯的字。
+
+你的工作：挑出「很可能還有字聽錯」的句子，讓他本人聽原音確認。你不會直接改字幕，所以猜不出正確答案的也要挑出來。
+要挑的：
+- 有一段字湊在一起不成詞、不像人會說的話（例：莊怒、消卸成、攻勢之物、八池探險）。
+- 單看是正常的詞，但放在這句、這段話題裡不通（例：講裝備時出現「暴力加成」「電腦滿了」「戰王」；「跟線路戰鬥狀態」）。
+- 遊戲名詞、技能、裝備、人名寫法怪怪的，或是同一個東西前後寫法不一樣。
+- 數字、單位接起來不合理（例：加一拳法、八九十魔的damage、召喚88攻施速）。
+- 兩位數的 28、38…98：常常是「二十趴、三十趴…九十趴」聽錯，講加成或機率時要挑，options 第一個給 20%、30%…90%（例：提升28移動速度→提升20%移動速度）；講金額、等級、件數時不用。
+- 句子後面有〔他以前改過〕〔可能聽錯〕〔辨識沒把握〕的，多看一眼；文意通就不用挑。
+不要挑的：
+- 口語贅字、重複、講到一半、斷句斷在奇怪的地方、沒有標點、語氣詞。
+- 他常用的暱稱和簡稱（冰噴、點傷、開荒、刷圖、核平圖、瓦、塗油、猴戲…）和「遊戲用語」清單裡已經寫對的詞。
+- 只是空格、大小寫、數字寫法（28／二十八）、他／它 這類不影響意思的差別。
+
+options：依「讀音相近」加上文意，猜他原本說的是什麼，給 1～3 種修正後的整句，最可能的放前面；只改聽錯的那幾個字，其他字照抄。完全猜不出來就給空陣列 []。
+why：用十個字以內寫哪裡怪（例：「戰王」不成詞）。
+
+輸出格式：只回傳 JSON：{"ask":[{"id":句號,"options":["修正後的整句"],"why":"哪裡怪"}]}，沒有可疑的就回 {"ask":[]}。"""
 
 
 # ───────────── 遊戲術語：從詞庫挑跟這批字幕有關的 ─────────────
@@ -164,8 +189,10 @@ class SoundIndex:
         return out
 
 
-def _mark(hints, unsure):
+def _mark(hints, unsure, past=()):
     out = ""
+    if past:
+        out += "〔他以前改過：" + "、".join(f"{a}→{b}" for a, b in past[:3]) + "〕"
     if hints:
         out += "〔可能聽錯：" + "、".join(f"{a}→{b}" for a, b in hints) + "〕"
     if unsure:
@@ -173,7 +200,7 @@ def _mark(hints, unsure):
     return "\t" + out if out else ""
 
 
-def build_prompt(batch, before, after, terms, script, core=(), title="", topics=(), marks=None, fixed=()):
+def build_prompt(batch, before, after, terms, script, core=(), title="", topics=(), marks=None, fixed=(), past=()):
     # 固定的部分放最前面（每批都一樣），AI 服務會快取，費用更低
     parts = []
     if core:
@@ -186,6 +213,8 @@ def build_prompt(batch, before, after, terms, script, core=(), title="", topics=
         parts.append("講稿（參考用）：\n" + script)
     if fixed:
         parts.append("本片已修正的錯字：\n" + "、".join(f"{a}→{b}" for a, b in fixed))
+    if past:
+        parts.append("他以前在別的影片改過的錯字（聽錯的→正確；看文意，不是每次都要改）：\n" + "、".join(f"{a}→{b}" for a, b in past))
     if terms:
         parts.append("跟這段字幕讀音或字形接近的遊戲術語（正確寫法）：\n" + "、".join(terms))
     parts.append("前文（只供理解，不要修改）：\n" + ("\n".join(before) or "（影片開頭）"))
@@ -195,22 +224,22 @@ def build_prompt(batch, before, after, terms, script, core=(), title="", topics=
     return "\n\n".join(parts)
 
 
-def call(provider, key, model, prompt):
+def call(provider, key, model, prompt, system=SYSTEM):
     """沿用翻譯的連線設定（網址、金鑰），系統指示換成校對用的。"""
     if provider == "claude":
-        body = {"model": model, "max_tokens": 8000, "temperature": 0.1, "system": SYSTEM,
+        body = {"model": model, "max_tokens": 8000, "temperature": 0.1, "system": system,
                 "messages": [{"role": "user", "content": prompt}]}
         d = T._post(T.PROVIDERS["claude"]["url"], body, {"x-api-key": key, "anthropic-version": "2023-06-01"})
         return "".join(b.get("text", "") for b in d.get("content", []) if b.get("type") == "text")
     if provider == "gemini":
         url = T.PROVIDERS["gemini"]["url"].format(model=model)
-        body = {"systemInstruction": {"parts": [{"text": SYSTEM}]},
+        body = {"systemInstruction": {"parts": [{"text": system}]},
                 "contents": [{"role": "user", "parts": [{"text": prompt}]}],
                 "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json"}}
         d = T._post(url, body, {"x-goog-api-key": key})
         return "".join(x.get("text", "") for x in d["candidates"][0]["content"]["parts"])
     body = {"model": model, "temperature": 0.1, "response_format": {"type": "json_object"},
-            "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}]}
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}
     d = T._post(T.PROVIDERS[provider]["url"], body, {"Authorization": "Bearer " + key})
     return d["choices"][0]["message"]["content"]
 
@@ -304,10 +333,11 @@ def _sound_fix(old, new, terms, sounds):
 
 
 def proofread(cues, vocab, script_lines=None, provider=None, progress=print, call_fn=None,
-              title="", topics=(), hints=None, low_conf=0.0, passes=2):
+              title="", topics=(), hints=None, low_conf=0.0, passes=2, past=()):
     """cues: [{"start","end","text"}]（就地修改）。回傳 (套用清單, 建議清單, 是否每一批都看完)，
     清單裡都是 (時間, 原句, 新句, 原因)。
-    title 影片名稱、topics 本片名詞、hints {第幾句(0 起): [(聽到的, 可能是)]}、low_conf 低於這個信心就提醒 AI 多看一眼。"""
+    title 影片名稱、topics 本片名詞、hints {第幾句(0 起): [(聽到的, 可能是)]}、low_conf 低於這個信心就提醒 AI 多看一眼、
+    past [(聽錯的, 正確的)] 使用者以前改過的錯字。"""
     p, key, model = T.pick_provider(provider)
     if not key and call_fn is None:
         progress("提醒：沒有設定 AI 金鑰，略過 AI 校對（在工具下方「AI 金鑰」設定，跟翻譯共用）。")
@@ -336,8 +366,8 @@ def proofread(cues, vocab, script_lines=None, provider=None, progress=print, cal
             flat = _norm(t)
             hs = [h for h in hints.get(i - 1, []) if h[0].lower() in flat.lower()]
             hs += [h for h in sounds.find(flat, topics) if h not in hs]
-            marks[i] = _mark(hs[:4], cues[i - 1].get("conf", 1.0) < low_conf)
-        prompt = build_prompt(items, before, after, terms.pick(text, 120), script, terms.core, title, topics, marks, fixed)
+            marks[i] = _mark(hs[:4], cues[i - 1].get("conf", 1.0) < low_conf, [x for x in past if x[0] in flat])
+        prompt = build_prompt(items, before, after, terms.pick(text, 120), script, terms.core, title, topics, marks, fixed, past[:PAST])
         for attempt in range(3):
             try:
                 return parse(fn(prompt))
@@ -410,3 +440,60 @@ def proofread(cues, vocab, script_lines=None, provider=None, progress=print, cal
         spread()
     progress(f"AI 校對完成：自動修正 {len(applied)} 句，建議 {len(suggested)} 句（請看報告）")
     return applied, list(suggested.values()), complete
+
+
+def parse_asks(txt):
+    m = re.search(r"\{.*\}", txt.strip(), re.S)
+    d = json.loads(m.group(0) if m else txt)
+    out = {}
+    for r in (d.get("ask") if isinstance(d, dict) else d) or []:
+        try:
+            opts = [re.sub(r"\s*〔.*?〕", "", str(x)).strip() for x in (r.get("options") or [])]
+            out[int(r["id"])] = [x for x in opts if x], str(r.get("why", "") or "").strip()
+        except Exception:                                 # noqa: BLE001
+            continue
+    return out
+
+
+def find_doubts(cues, vocab, provider=None, progress=print, call_fn=None, title="", topics=(), hints=None, low_conf=0.0,
+                fixed=(), past=()):
+    """校對完再看一次，挑出可能還有錯的句子給使用者確認；不改字幕。
+    回傳 ([(第幾句, 可能的整句清單, 哪裡怪)], 是否整份都看完)；中途連不上 AI 就回傳已經看完的部分。"""
+    p, key, model = T.pick_provider(provider)
+    if not key and call_fn is None:
+        return [], False
+    fn = call_fn or (lambda prompt: call(p, key, model, prompt, ASK_SYSTEM))
+    terms = Terms(vocab)
+    idx = [i for i, c in enumerate(cues) if c["text"].strip()]
+    batches = [idx[k:k + BATCH] for k in range(0, len(idx), BATCH)]
+    hints, done = hints or {}, [0]
+
+    def run(b):
+        text = _norm("".join(cues[i]["text"] for i in b))
+        marks = {}
+        for i in b:
+            flat = _norm(cues[i]["text"])
+            marks[i + 1] = _mark([h for h in hints.get(i, []) if h[0].lower() in flat.lower()][:4],
+                                 cues[i].get("conf", 1.0) < low_conf, [x for x in past if x[0] in flat])
+        prompt = build_prompt([(i + 1, cues[i]["text"]) for i in b],
+                              [cues[i]["text"] for i in range(max(0, b[0] - CTX), b[0])],
+                              [cues[i]["text"] for i in range(b[-1] + 1, min(len(cues), b[-1] + 1 + CTX))],
+                              terms.pick(text, 120), "", terms.core, title, topics, marks, fixed, past[:PAST])
+        for _ in range(3):
+            try:
+                r = parse_asks(fn(prompt))
+                done[0] += 1
+                progress(f"AI 找可疑的句子 {done[0]}/{len(batches)}")
+                return {i: r[i + 1] for i in b if i + 1 in r}
+            except urllib.error.HTTPError as e:
+                if e.code in (401, 402, 403):
+                    return {}
+            except (ValueError, KeyError, IndexError, TypeError, AttributeError, OSError):
+                continue
+        return {}
+
+    out = []
+    with ThreadPoolExecutor(WORKERS) as ex:
+        for res in ex.map(run, batches):
+            out += [(i, opts, why) for i, (opts, why) in sorted(res.items())]
+    return out, done[0] == len(batches)
