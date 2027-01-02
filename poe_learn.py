@@ -90,7 +90,8 @@ def _alike(w, z):
 def _auto_ok(w, z, n, known):
     """可不可以不問就直接換。一定要改成遊戲名詞：「就→都」「時候→之後」這種改法要看整句，不能每次都換。"""
     term = any(z[x:x + k] in known and z[x:x + k] not in w for k in range(3, len(z) + 1) for x in range(len(z) - k + 1))
-    real = any(len(x) > 2 for x in Q.jieba.lcut(Q._t2s(w), HMM=False))      # 三字以上的成語、專有名詞可能是真的有講（萬事通）
+    parts = [len(x) for x in Q.jieba.lcut(Q._t2s(w), HMM=False)]
+    real = max(parts) > 2 or min(parts) > 1                 # 三字以上的成語（萬事通），或是整段都是正常的詞（先祖靈魂、攻擊近戰），可能真的有講
     return term and not real and not re.search(r"\d", w + z) and len(w) == len(z) and (len(w) >= 4 or n > 1) \
         and _alike(w, z) >= 0.77
 

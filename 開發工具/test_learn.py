@@ -114,6 +114,13 @@ class LearnTest(unittest.TestCase):
         srt(good.with_name("A 片 English.srt"), ["This is a translation"] * 9)
         self.assertIn("節點之冠", self.learn()[0])
 
+    def test_real_words_are_only_a_hint(self):
+        self.video("A", ["這是攻擊近戰的寶石"], ["這是攻擊戰吼的寶石"])
+        with unittest.mock.patch.dict(globals(), KNOWN=KNOWN | {"攻擊戰吼"}):
+            auto, pairs = self.learn()
+        self.assertEqual(auto, {})
+        self.assertTrue(pairs)
+
     def test_numbers_are_not_learned(self):
         self.video("A", ["這個傷害是九十八趴"], ["這個傷害是九十趴"])
         self.video("B", ["增加100的機率"], ["增加一般的機率"])

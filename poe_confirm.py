@@ -52,6 +52,14 @@ def _find(cues, t, want=None, slack=1.5, skip=()):
     return min(near)[2] if near else None
 
 
+_TEN_RE = re.compile(r"(?<![\d.])([2-9])8(?![\d.%萬千百級件DdCc])")    # 28 可能是 20%
+
+
+def _letters(s):
+    """只差標點、空格的寫法不算另一個選項。"""
+    return re.sub(r"[\W_]+", "", s).lower() + "".join(re.findall(r"[%+]", s))
+
+
 def build(cues, flags, issues, suggested=(), sounds=None, doubts=(), past=(), low=True):
     """整理成選擇題，同一句的好幾個疑點合成一題。doubts：AI 覺得怪的 [(第幾句, 可能的整句, 哪裡怪)]；
     past：使用者以前改過的 [(聽錯的, 正確的)]；low=False：只是辨識沒把握、沒有其他疑點的句子不問
@@ -82,7 +90,11 @@ def build(cues, flags, issues, suggested=(), sounds=None, doubts=(), past=(), lo
         it = item(i)
         it["why"].append("AI 覺得怪怪的" + (f"：{why}" if why else ""))
         it["ask"] = True
-        it["opts"] += [{"text": x, "note": "AI 猜的"} for x in texts]
+        text = cues[i]["text"]
+        ten = _TEN_RE.sub(r"\g<1>0%", text)
+        if ten != text:
+            it["opts"].append({"text": ten, "note": "「二十趴」常聽成 28"})
+        it["opts"] += [{"text": x, "note": "AI 猜的"} for x in texts if _letters(x) != _letters(text)]
     left = {}                                               # 每個疑點在每一句還剩幾個沒對到，附近有好幾句同樣的字才不會都算到同一句
     for t, kind, msg in sorted(flags):
         m = _HINT_RE.match(msg)

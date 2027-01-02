@@ -59,6 +59,11 @@ class ConfirmTest(unittest.TestCase):
         self.assertEqual([it["text"] for it in d["items"]], ["怪怪的字"])
         self.assertEqual(d["items"][0]["options"][-1]["text"], "")       # 可疑又沒把握的，還是可以整句刪掉
 
+    def test_useless_ai_guesses_are_dropped(self):
+        cs = [{"start": i * 2.0, "end": i * 2.0 + 1.9, "text": t} for i, t in enumerate(["借了三嗓", "你98等下的問題", "賺了28D"])]
+        items = pc.build(cs, [], [], doubts=[(0, ["借了 三嗓？"], ""), (1, ["你九十八等下的問題"], ""), (2, [], "")])["items"]
+        self.assertEqual([[o["text"] for o in it["options"]][1:] for it in items], [[], ["你98等下的問題".replace("98", "90%"), "你九十八等下的問題"], []])
+
     def test_never_more_than_three_options(self):
         d = pc.build(self.cues, [(0.5, "疑似遊戲名詞", f"四重 → {x}？") for x in ("侍從", "試種", "視眾")], [])
         self.assertEqual(len(d["items"][0]["options"]), 3)
