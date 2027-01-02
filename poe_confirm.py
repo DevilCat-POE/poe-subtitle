@@ -7,6 +7,7 @@
   python poe_confirm.py apply "<字幕.srt>"            從 stdin 讀 [{"id": 1, "text": "選的或是打的整句", "all": false}, ...]
                                                       text 是空字串＝刪掉這句；all＝其他句的同一個錯字也一起改
                                                       加上 "prev": true 接回上一句、"next": true 接到下一句，false 拆開
+                                                      不是題目的句子用 {"at": 開始秒數, "text": "整句"} 改
 
 每一項：id、start／end（秒）、text（產生時的句子）、now（SRT 裡現在的句子，null＝已刪掉）、why（為什麼要確認）、
         options（2～3 個：text 整句、note 說明、word 換了什麼、others 其他還有幾句有同一個錯字）、done（選過了沒）、
@@ -222,6 +223,15 @@ def apply(srt, picks):
     by_id = {it["id"]: it for it in data["items"]}
     everywhere = []
     for p in picks:
+        if "at" in p:                                       # 上一句、下一句：只改字
+            c = next((c for c in cues if abs(c["start"] - p["at"]) < 0.002), None)
+            if c is None:
+                raise ValueError("找不到這一句，字幕可能在別的軟體改過，請重新打開這個視窗")
+            c["text"] = " ".join(str(p["text"]).split()) or c["text"]
+            for it in data["items"]:
+                if abs(it["start"] - p["at"]) < 0.002:
+                    it["now"], it["done"] = c["text"], True
+            continue
         it = by_id[p["id"]]
         new = " ".join(str(p["text"]).split())
         i = _locate(cues, it)

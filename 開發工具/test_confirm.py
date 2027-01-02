@@ -133,6 +133,13 @@ class ConfirmTest(unittest.TestCase):
         self.assertEqual(self.texts(), [LINES[0], LINES[1] + "A 1" + LINES[3], LINES[4]])
         self.assertEqual(pc._glue("PoE", "2"), "PoE 2")
 
+    def test_edit_neighbour_line(self):
+        d = pc.apply(self.srt, [{"at": 8.123, "text": "不是題目也能改"}, {"at": 6.123, "text": "剛好是題目"}])
+        self.assertEqual(self.texts()[3:], ["剛好是題目", "不是題目也能改"])
+        self.assertTrue(d["items"][2]["done"])
+        with self.assertRaises(ValueError):
+            pc.apply(self.srt, [{"at": 99, "text": "x"}])
+
     def test_command_line(self):
         def run(cmd, inp=""):
             r = subprocess.run([sys.executable, str(ROOT / "poe_confirm.py"), cmd, str(self.srt)],
