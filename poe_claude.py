@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -44,6 +45,12 @@ fix 只列有改的句子；有九成把握 sure 為 true，比較像猜的為 f
 - 人名、譯名、網友 ID 沒把握就放 doubt，不要自己猜一個。
 - 他／它、的／地／得、啦／啊、做法／作法 一律不動。
 - 每一句不通順的句子都要交代：要嘛在 fix，要嘛在 doubt，不可以略過不提。"""
+
+
+def _waiting(stop, t0, progress):
+    """Claude 看完才會一次回答，中間每 10 秒報一次時間，才不會看起來像當掉。"""
+    while not stop.wait(10):
+        progress(f"Claude 校對中，已經 {time.time() - t0:.0f} 秒")
 
 
 def enabled():
@@ -110,8 +117,9 @@ def review(cues, vocab, script_lines=None, title="", topics=(), hints=None, low_
     idx = [i for i, c in enumerate(cues) if c["text"].strip()]
     parts = [idx[k:k + PART] for k in range(0, len(idx), PART)]
     script = "\n".join(script_lines or ())
-    fixes, doubts = [], []
+    fixes, doubts, stop = [], [], threading.Event()
     progress(f"Claude 校對：一次看完整支 {len(idx)} 句，大約要 3～5 分鐘")
+    threading.Thread(target=_waiting, args=(stop, t0, progress), daemon=True).start()
     try:
         for n, part in enumerate(parts):
             progress(f"AI 校對進度 {n}/{len(parts)}")
@@ -136,6 +144,8 @@ def review(cues, vocab, script_lines=None, title="", topics=(), hints=None, low_
     except Exception as e:                                  # noqa: BLE001  不管什麼問題都要能改用原本的 AI
         progress(f"提醒：{e}。")
         return None
+    finally:
+        stop.set()
     progress(f"AI 校對進度 {len(parts)}/{len(parts)}")
     applied, suggested = [], {}
     for i, new, sure in fixes:
