@@ -29,14 +29,16 @@ import sys
 import tempfile
 from pathlib import Path
 import poe_archive
+import poe_claude
 import poe_proof
 import poe_script
+import poe_second
 try:
     import poe_phonetic
 except Exception:                      # 讀音比對是加分功能，缺檔或缺套件就略過
     poe_phonetic = None
 
-VERSION = "0.1.82"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
+VERSION = "0.1.84"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
 
 CJK = r"一-鿿"
 CJK_RE = re.compile(f"[{CJK}]")
@@ -1299,7 +1301,7 @@ def transcribe(media, args, prompt):
             return _run_asr(audio, args, prompt, args.device, args.compute)
         except (RuntimeError, ValueError, OSError) as e:
             msg = str(e).lower()
-            if args.device != "cpu" and any(k in msg for k in ("cublas", "cudnn", "cuda", "dll", "library")):
+            if args.device != "cpu" and not getattr(args, "gpu_only", False) and any(k in msg for k in ("cublas", "cudnn", "cuda", "dll", "library")):
                 print(f"\n顯示卡加速無法使用（{e}）\n改用 CPU 重新辨識，速度會慢很多，請耐心等候…\n", flush=True)
                 return _run_asr(audio, args, prompt, "cpu", "int8")
             raise
@@ -1345,6 +1347,9 @@ def main(argv=None):
     ap.add_argument("--no-pack", action="store_true", help="丟 SRT 進來時不要產生學習包")
     ap.add_argument("--pack-only", action="store_true", help="只產生學習包（人工改好的 SRT），不重新校正字幕")
     ap.add_argument("--ai-proof", action="store_true", help="AI 校對：用翻譯同一組 AI 金鑰抓剩下的錯字")
+    ap.add_argument("--ai-claude", action="store_true", help="AI 校對改用這台電腦上已登入的 Claude Code，失敗就用原本的 AI")
+    ap.add_argument("--audio", default="", help="丟 原文.json 時，對應的影音檔在哪裡（Claude 校對要再聽一次才用得到）")
+    ap.add_argument("--no-second", action="store_true", help="有放「個人模型」也不要再聽一次")
     ap.add_argument("--no-learn", action="store_true", help="這次不要從改過的字幕自動學習")
     ap.add_argument("--ai-provider", default="", help="AI 校對用哪家（deepseek／gemini／openai／claude），預設跟翻譯一樣")
     args = ap.parse_args(argv)
@@ -1470,16 +1475,36 @@ def main(argv=None):
         issues = check_cues(cues, max(args.max_width, args.cjk_width) * args.lines, args.max_dur) + dnotes + notes + tnotes + snotes + jnotes
 
     ai, doubts, looked = None, [], False
-    if args.ai_proof:                                    # AI 校對：抓詞庫沒抓到的錯字
+    if args.ai_proof or args.ai_claude:                  # AI 校對：抓詞庫沒抓到的錯字
         hints = hints_by_cue(flags, cues, 0.0 if ext in (".srt", ".sbv", ".vtt") else args.offset)
         try:
-            ai = poe_proof.proofread(cues, args.vocab, script, args.ai_provider or None,
-                                     title=stem if CJK_RE.search(stem) else "", topics=keywords + topics,
-                                     hints=hints, low_conf=LOW_CONF, past=past)
+            know = dict(title=stem if CJK_RE.search(stem) else "", topics=keywords + topics, hints=hints,
+                        low_conf=LOW_CONF, past=past)
+            if args.ai_claude or (poe_claude.enabled() and not args.ai_provider):      # 自己電腦上的 Claude Code，叫不到就照舊
+                heard = None
+                media = src if ext not in (".srt", ".sbv", ".vtt", ".json") else Path(args.audio) if args.audio else None
+                if poe_claude.find_exe() and poe_second.available() and not args.no_second and media and media.is_file():
+                    try:                                    # 聽不成不可以害校對也沒做
+                        more = poe_second.listen(media, args, None if args.no_prompt else args.prompt or vocab.prompt(args.lang), transcribe)
+                        u = words_to_units(more)
+                        to_traditional(u, conv)
+                        u = apply_phonetic(apply_keywords(apply_auto(u, vocab, []), matcher, [], []), pidx, [])
+                        again = build_cues(units_to_chars(u), args.max_width, args.max_dur, args.gap, args.lines, args.cjk_width, offset=args.offset)
+                        heard = poe_second.compare(cues, drop_kana(again)[0])
+                        print(f"兩次聽到不一樣的有 {len(heard)} 句，一起給 Claude 參考", flush=True)
+                    except Exception as e:                  # noqa: BLE001
+                        print(f"提醒：沒辦法再聽一次（{e}），直接校對。")
+                got = poe_claude.review(cues, args.vocab, script, heard=heard, **know)
+                if got:
+                    ai, doubts, looked = (got[0], got[1], True), got[2], True
+                else:
+                    print("改用原本的 AI 校對。")
+            if ai is None:
+                ai = poe_proof.proofread(cues, args.vocab, script, args.ai_provider or None, **know)
             if ai[2]:                                       # 修完再看一次，把還是怪怪的句子挑出來問
-                doubts, looked = poe_proof.find_doubts(cues, args.vocab, args.ai_provider or None,
-                                               title=stem if CJK_RE.search(stem) else "", topics=keywords + topics,
-                                               hints=hints, low_conf=LOW_CONF, past=past)
+                more, done = poe_proof.find_doubts(cues, args.vocab, args.ai_provider or None, **know)
+                asked = {i for i, _, _ in more}
+                doubts, looked = more + [x for x in doubts if x[0] not in asked], looked or done
                 print(f"AI 挑出 {len(doubts)} 句可能還有錯，列進逐項確認")
         except Exception as e:                              # noqa: BLE001  AI 校對出錯不可以害字幕產生不出來
             print(f"提醒：AI 校對出錯（{e}），字幕照常產生。")
