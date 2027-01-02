@@ -1573,6 +1573,10 @@ class App(_Root):
             if m:
                 st.update(frac=0.98, stage="AI 找可疑的句子", detail=f"已看 {m[1]} / {m[2]} 批")
                 continue
+            m = re.search(r"換另一個模型再聽一次，已經 (\d+) 秒", ln)
+            if m:
+                st.update(frac=0.96, stage="再聽一次", detail=f"和第一次一樣久，已經 {m[1]} 秒")
+                continue
             m = re.search(r"Claude 校對中，已經 (\d+) 秒", ln)
             if m:
                 st.update(frac=0.97, stage="Claude 校對中", detail=f"一次看完整支，通常 3～5 分鐘，已經 {m[1]} 秒")

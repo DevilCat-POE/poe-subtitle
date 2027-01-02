@@ -2,10 +2,43 @@
 """第二個辨識模型再聽一次：兩邊聽到不一樣的地方，就是最可能聽錯的地方。
 
 辨識聽錯的字常常讀起來很通順（30%→34%、第二套→第二團），只看文字的 AI 找不出來；另一個模型會錯在別的地方，
-所以拿它聽到的給 AI 校對參考。它自己整體沒有比較準，不可以直接拿來取代。
+所以拿它聽到的給 Claude 校對參考。它自己整體沒有比較準，不可以直接拿來取代。
+
+模型放在字幕工具旁邊的「個人模型」資料夾（faster-whisper 格式），沒有放就不會用到。只有用 Claude 校對時才會多聽這一次。
 """
+import contextlib
+import copy
 import difflib
+import io
 import re
+import sys
+import threading
+import time
+from pathlib import Path
+
+MODEL = Path(__file__).resolve().parent / "個人模型"
+
+
+def available():
+    return (MODEL / "model.bin").is_file()
+
+
+def listen(media, args, prompt, transcribe):
+    """用另一個模型再聽一次，回傳逐字結果。只用顯示卡：改用 CPU 要聽好幾個小時，寧可不聽。"""
+    a = copy.copy(args)
+    a.model, a.device, a.gpu_only = str(MODEL), "cuda", True
+    stop, t0, real = threading.Event(), time.time(), sys.stdout
+
+    def tick():
+        while not stop.wait(10):
+            print(f"換另一個模型再聽一次，已經 {time.time() - t0:.0f} 秒", file=real, flush=True)
+    print("換另一個模型再聽一次，已經 0 秒", flush=True)
+    threading.Thread(target=tick, daemon=True).start()
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):       # 裡面的辨識進度不要印，不然進度條會從頭再跑一次
+            return transcribe(media, a, prompt)[0]
+    finally:
+        stop.set()
 
 
 def _flat(s):
