@@ -52,8 +52,9 @@ def _find(cues, t, want=None, slack=1.5, skip=()):
     return min(near)[2] if near else None
 
 
-def build(cues, flags, issues, suggested=(), sounds=None):
-    """整理成選擇題，同一句的好幾個疑點合成一題。sounds(句子) → [(聽到的, 可能是)]，用來替低信心的句子找候選。"""
+def build(cues, flags, issues, suggested=(), sounds=None, doubts=(), past=()):
+    """整理成選擇題，同一句的好幾個疑點合成一題。doubts：AI 覺得怪的 [(第幾句, 可能的整句, 哪裡怪)]；
+    past：使用者以前改過的 [(聽錯的, 正確的)]。sounds(句子) → [(聽到的, 可能是)]，用來替低信心的句子找候選。"""
     found, notes = {}, []
 
     def item(i):
@@ -70,6 +71,17 @@ def build(cues, flags, issues, suggested=(), sounds=None):
             it = item(i)
             it["why"].append("AI 建議修改，但沒有把握")
             it["opts"].append({"text": new, "note": "AI 建議" + (f"：{why}" if why else "")})
+    for i, c in enumerate(cues):                            # 你以前改過的字又出現了
+        flat = re.sub(r"\s", "", c["text"]).lower()
+        for a, b in past:
+            if a.lower() in flat:
+                item(i)["why"].append(f"你以前把「{a}」改成「{b}」")
+                swap(i, a, b, "你以前改過")
+    for i, texts, why in doubts:
+        it = item(i)
+        it["why"].append("AI 覺得怪怪的" + (f"：{why}" if why else ""))
+        it["ask"] = True
+        it["opts"] += [{"text": x, "note": "AI 猜的"} for x in texts]
     left = {}                                               # 每個疑點在每一句還剩幾個沒對到，附近有好幾句同樣的字才不會都算到同一句
     for t, kind, msg in sorted(flags):
         m = _HINT_RE.match(msg)
@@ -106,7 +118,7 @@ def build(cues, flags, issues, suggested=(), sounds=None):
                 opts.append(o)
         if it["drop"] and len(opts) < MAX_OPTIONS:
             opts.append({"text": "", "note": "刪掉這句"})
-        if len(opts) < 2:
+        if len(opts) < 2 and not it.get("ask"):             # AI 猜不出來的也要問，讓你自己打
             continue
         items.append({"id": len(items) + 1, "start": cues[i]["start"], "end": cues[i]["end"], "text": text, "now": text,
                       "why": list(dict.fromkeys(it["why"])), "options": opts, "done": False})

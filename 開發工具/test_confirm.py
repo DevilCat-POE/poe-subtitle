@@ -44,6 +44,13 @@ class ConfirmTest(unittest.TestCase):
         self.assertEqual(d["items"][0]["options"][1]["others"], 1)
         self.assertEqual(len(d["notes"]), 1)
 
+    def test_doubts_and_past_fixes_become_items(self):
+        cs = [{"start": i * 2.0, "end": i * 2.0 + 1.9, "text": t} for i, t in enumerate(["仙奴戰王太強", "莫名其妙的怪句", "好句子"])]
+        items = pc.build(cs, [], [], doubts=[(1, [], "不通")], past=[("仙奴戰王", "先祖戰吼")])["items"]
+        self.assertEqual([it["text"] for it in items], ["仙奴戰王太強", "莫名其妙的怪句"])
+        self.assertEqual(items[0]["options"][1]["text"], "先祖戰吼太強")
+        self.assertEqual(len(items[1]["options"]), 1)                   # 猜不出來也要問
+
     def test_never_more_than_three_options(self):
         d = pc.build(self.cues, [(0.5, "疑似遊戲名詞", f"四重 → {x}？") for x in ("侍從", "試種", "視眾")], [])
         self.assertEqual(len(d["items"][0]["options"]), 3)
