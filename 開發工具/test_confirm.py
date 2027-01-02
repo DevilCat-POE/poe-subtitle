@@ -104,6 +104,35 @@ class ConfirmTest(unittest.TestCase):
         d = pc.build(cues, [(t, "疑似遊戲名詞", "四重 → 侍從？") for t in (.2, .7, .9)], [])
         self.assertEqual([it["options"][1]["text"] for it in d["items"]], ["侍從和侍從", "侍從"])
 
+    def test_join_and_split(self):
+        raw = self.srt.read_bytes()
+        d = pc.apply(self.srt, [{"id": 2, "text": "埋藏之刃", "prev": True}])
+        c = ps.parse_srt(self.srt)
+        self.assertEqual(self.texts(), [LINES[0], LINES[1] + "埋藏之刃", LINES[3], LINES[4]])
+        self.assertEqual((c[1]["start"], c[1]["end"]), (2.123, 5.5))       # 時間從上一句開頭到這句結尾
+        self.assertTrue(d["items"][1]["prev"])
+        pc.apply(self.srt, [{"id": 2, "text": "埋藏之刃很痛"}])              # 接好之後還能改自己那一段
+        self.assertEqual(self.texts()[1], LINES[1] + "埋藏之刃很痛")
+        pc.apply(self.srt, [{"id": 2, "text": LINES[2], "prev": False}])
+        self.assertEqual(self.srt.read_bytes(), raw)                       # 拆開完全還原
+
+    def test_join_next_keeps_the_other_item_working(self):
+        raw = self.srt.read_bytes()
+        pc.apply(self.srt, [{"id": 2, "text": LINES[2], "next": True}])
+        self.assertEqual(self.texts(), LINES[:2] + [LINES[2] + LINES[3], LINES[4]])
+        d = pc.apply(self.srt, [{"id": 3, "text": "感謝大家"}])             # 被接的那句也是一題，只改到自己那一段
+        self.assertEqual(self.texts()[2], LINES[2] + "感謝大家")
+        self.assertTrue(d["items"][2]["prev"])
+        pc.apply(self.srt, [{"id": 2, "text": ""}])                        # 刪掉前半，後半不會跑去接更前面
+        self.assertEqual(self.texts(), LINES[:2] + ["感謝大家", LINES[4]])
+        pc.apply(self.srt, [{"id": 2, "text": LINES[2]}, {"id": 3, "text": LINES[3]}])
+        self.assertEqual(self.srt.read_bytes(), raw)
+
+    def test_join_both_sides(self):
+        pc.apply(self.srt, [{"id": 2, "text": "A 1", "prev": True}, {"id": 2, "text": "A 1", "next": True}])
+        self.assertEqual(self.texts(), [LINES[0], LINES[1] + "A 1" + LINES[3], LINES[4]])
+        self.assertEqual(pc._glue("PoE", "2"), "PoE 2")
+
     def test_command_line(self):
         def run(cmd, inp=""):
             r = subprocess.run([sys.executable, str(ROOT / "poe_confirm.py"), cmd, str(self.srt)],

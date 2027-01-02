@@ -6,9 +6,11 @@
   python poe_confirm.py list  "<字幕.srt>"            印出 {"items": [...], "notes": [...]}
   python poe_confirm.py apply "<字幕.srt>"            從 stdin 讀 [{"id": 1, "text": "選的或是打的整句", "all": false}, ...]
                                                       text 是空字串＝刪掉這句；all＝其他句的同一個錯字也一起改
+                                                      加上 "prev": true 接回上一句、"next": true 接到下一句，false 拆開
 
 每一項：id、start／end（秒）、text（產生時的句子）、now（SRT 裡現在的句子，null＝已刪掉）、why（為什麼要確認）、
-        options（2～3 個：text 整句、note 說明、word 換了什麼、others 其他還有幾句有同一個錯字）、done（選過了沒）
+        options（2～3 個：text 整句、note 說明、word 換了什麼、others 其他還有幾句有同一個錯字）、done（選過了沒）、
+        prev／next（有沒有跟上一句、下一句接在一起；now 仍然只是自己那一段）
 notes 是沒有字可以選的提醒（某一段沒有字幕、句子過長），只能去聽。
 第一次覆蓋前會把原檔另存成「<名稱> 字幕.備份.srt」，之後不再動它。
 """
@@ -162,19 +164,49 @@ def from_review(srt):
 
 
 def _locate(cues, it):
-    """這一項現在是 SRT 的第幾句：時間要對得上。找不到就是使用者在別的軟體刪掉或是改了時間。"""
+    """這一項現在是第幾段：時間要對得上。找不到就是使用者在別的軟體刪掉或是改了時間。"""
     if it["now"] is None:
         return None
     return next((i for i, c in enumerate(cues) if abs(c["start"] - it["start"]) < 0.002), None)
+
+
+def _glue(a, b):
+    """兩句接起來：中文直接接，英文字或數字相連才補空格。"""
+    return a + (" " if re.search(r"[A-Za-z0-9]$", a) and re.match(r"[A-Za-z0-9]", b) else "") + b
+
+
+def _merge(parts):
+    """把接在一起的段落合成 SRT 的一句。回傳 (句子, 哪幾段是接起來的)；後者要存起來，之後才拆得開。"""
+    cues, groups = [], []
+    for c in parts:
+        if c.get("join") and cues:
+            cues[-1].update(end=c["end"], text=_glue(cues[-1]["text"], c["text"]))
+            groups[-1].append(c)
+        else:
+            cues.append({k: c[k] for k in ("start", "end", "text")})
+            groups.append([c])
+    return cues, [[{k: c[k] for k in ("start", "end", "text")} for c in g] for g in groups if len(g) > 1]
+
+
+def parts(srt, data):
+    """SRT 的每一句，接起來的拆回原本的段落（join＝接在前一段後面）。在別的軟體改過的就當成一般的一句。"""
+    out = []
+    for c in ps.parse_srt(srt):
+        g = next((g for g in data.get("groups", []) if abs(g[0]["start"] - c["start"]) < 0.002
+                  and _merge([dict(x, join=True) for x in g])[0][0]["text"] == c["text"]), None)
+        out += [dict(x, join=k > 0) for k, x in enumerate(g)] if g else [c]
+    return out
 
 
 def load(srt):
     """讀確認清單，並換成 SRT 裡現在的句子（使用者可能在別的軟體改過）。"""
     p = side_path(srt)
     data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else from_review(srt)
-    cues = ps.parse_srt(srt)
+    cues = parts(srt, data)
     for it in data["items"]:
         i = _locate(cues, it)
+        it["prev"] = i is not None and bool(cues[i].get("join"))
+        it["next"] = i is not None and i + 1 < len(cues) and bool(cues[i + 1].get("join"))
         now = cues[i]["text"] if i is not None else None
         if now != it["now"]:
             it["now"], it["done"] = now, True
@@ -182,11 +214,11 @@ def load(srt):
 
 
 def apply(srt, picks):
-    """套用選擇並覆蓋 SRT，只動選到的句子，時間軸不變。回傳更新後的清單，加上 changed（改了幾句）。"""
+    """套用選擇並覆蓋 SRT，只動選到的句子；除了接起來的句子，時間軸不變。回傳更新後的清單，加上 changed（改了幾句）。"""
     srt = Path(srt)
     data = load(srt)
-    cues = ps.parse_srt(srt)
-    before = [(c["start"], c["text"]) for c in cues]
+    cues = parts(srt, data)
+    before = [(c["start"], c["text"]) for c in _merge(cues)[0]]
     by_id = {it["id"]: it for it in data["items"]}
     everywhere = []
     for p in picks:
@@ -194,12 +226,19 @@ def apply(srt, picks):
         new = " ".join(str(p["text"]).split())
         i = _locate(cues, it)
         if i is None and new:                               # 之前刪掉的又選回來
-            cues.append({"start": it["start"], "end": it["end"], "text": new})
-            cues.sort(key=lambda c: c["start"])
+            i = sum(c["start"] < it["start"] for c in cues)
+            inside = i < len(cues) and bool(cues[i].get("join"))
+            cues.insert(i, {"start": it["start"], "end": it["end"], "text": new, "join": inside})
         elif i is not None and new:
             cues[i]["text"] = new
         elif i is not None:
+            if i + 1 < len(cues) and not cues[i].get("join"):
+                cues[i + 1]["join"] = False                 # 後面那段原本接在這句，不可以變成接到更前面
             del cues[i]
+        if new and "prev" in p and i > 0:
+            cues[i]["join"] = bool(p["prev"])
+        if new and "next" in p and i + 1 < len(cues):
+            cues[i + 1]["join"] = bool(p["next"])
         it["now"], it["done"] = new or None, True
         if p.get("all"):
             everywhere += [o["word"] for o in it["options"] if o["text"] == new and "word" in o]
@@ -208,17 +247,20 @@ def apply(srt, picks):
         for c in cues:
             if not any(abs(c["start"] - s) < 0.002 for s in kept):
                 c["text"] = _swap(c["text"], a, b)
-    after = [(c["start"], c["text"]) for c in cues]
+    lines, data["groups"] = _merge(cues)
+    after = [(c["start"], c["text"]) for c in lines]
     if after != before:
         if not data.get("backup"):                          # 重新產生字幕後清單是新的，備份也跟著換成新的原檔
             shutil.copy2(srt, backup_path(srt))
             data["backup"] = True
         _write(srt, "".join(f"{n}\r\n{ps.fmt_srt(c['start'])} --> {ps.fmt_srt(c['end'])}\r\n"
-                            + c["text"].replace("\n", "\r\n") + "\r\n\r\n" for n, c in enumerate(cues, 1)))
+                            + c["text"].replace("\n", "\r\n") + "\r\n\r\n" for n, c in enumerate(lines, 1)))
     for it in data["items"]:                                # 被「一起改」改到的項目也要更新
         i = _locate(cues, it)
         if i is not None and cues[i]["text"] != it["now"]:
             it["now"], it["done"] = cues[i]["text"], True
+        it["prev"] = i is not None and bool(cues[i].get("join"))
+        it["next"] = i is not None and i + 1 < len(cues) and bool(cues[i + 1].get("join"))
     save(srt, data)
     data["changed"] = len({t for t, _ in set(before) ^ set(after)})
     return data
