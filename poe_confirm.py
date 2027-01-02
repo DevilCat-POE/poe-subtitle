@@ -60,6 +60,39 @@ def _letters(s):
     return re.sub(r"[\W_]+", "", s).lower() + "".join(re.findall(r"[%+]", s))
 
 
+def has_other(text, options):
+    """AI 猜的寫法裡有沒有和原句不一樣的（28 自己會補上 20%，也算有）。"""
+    return bool(_TEN_RE.search(text)) or any(_letters(x) != _letters(text) for x in options)
+
+
+def same_word(cues, it, done):
+    """這題改掉的字，其他還沒確認的句子也有，就回傳 (聽錯的, 改成, 幾句)，讓使用者一次改完；沒有就回傳 None。
+    只找不成詞的寫法：「之前→今天」這種每句都不一樣，不可以一起改。"""
+    import poe_learn as L
+    old, new = ("".join(x.split()) for x in (it["text"], it["now"] or ""))
+    if not new or _letters(old) == _letters(new):
+        return None
+    ends, k = [0], 0
+    for w in L.Q.jieba.lcut(L.Q._t2s(old), HMM=False):
+        k += len(w)
+        ends.append(k)
+    for i1, i2, j1, j2 in L._changes(old, new):
+        if i1 == i2 or j1 == j2:
+            continue
+        x, y = max(e for e in ends if e <= i1), min(e for e in ends if e >= i2)
+        if y - x < 2:                                       # 一個字太容易換錯，連旁邊的詞一起看
+            y, x = (min(e for e in ends if e > y), x) if y < len(old) else (y, max([e for e in ends if e < x] or [0]))
+        a, b = old[x:y], new[j1 - (i1 - x):j2 + y - i2]
+        if j1 < i1 - x or new[j1 - (i1 - x):j1] != old[x:i1] or new[j2:j2 + y - i2] != old[i2:y] \
+                or not 2 <= len(a) <= 8 or a.lower() in b.lower() or re.fullmatch(r"[\W\d_]+", a) \
+                or L.Q.jieba.dt.FREQ.get(L.Q._t2s(a)) or L._alike(a, b) < .6:
+            continue
+        n = sum(_swap(c["text"], a, b) != c["text"] and not any(abs(c["start"] - s) < .002 for s in done) for c in cues)
+        if n:
+            return a, b, n
+    return None
+
+
 def build(cues, flags, issues, suggested=(), sounds=None, doubts=(), past=(), low=True):
     """整理成選擇題，同一句的好幾個疑點合成一題。doubts：AI 覺得怪的 [(第幾句, 可能的整句, 哪裡怪)]；
     past：使用者以前改過的 [(聽錯的, 正確的)]；low=False：只是辨識沒把握、沒有其他疑點的句子不問
@@ -277,6 +310,9 @@ def apply(srt, picks):
         if new and "next" in p and i + 1 < len(cues):
             cues[i + 1]["join"] = bool(p["next"])
         it["now"], it["done"] = new or None, True
+        if p.get("same"):
+            got = same_word(cues, it, {x["start"] for x in data["items"] if x["done"]})
+            everywhere += [got[:2]] if got else []
         if p.get("all"):
             everywhere += [o["word"] for o in it["options"] if o["text"] == new and "word" in o]
     kept = {it["start"] for it in data["items"] if it["done"]}  # 選過的句子不會被「一起改」蓋掉
