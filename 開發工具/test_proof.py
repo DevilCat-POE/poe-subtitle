@@ -132,6 +132,24 @@ class PipelineTest(unittest.TestCase):
         self.assertNotIn("hotwords", seen)
         self.assertIn("囚神杵", srt)                       # 辨識完後照樣換回關鍵字
 
+    def test_learns_when_reusing_heard_words(self):
+        """沿用聽過的字（丟原文.json）也要先自動學習；--no-learn 才不學。"""
+        import poe_learn
+        calls = []
+        keep = poe_learn.update, ps.poe_archive.archive
+        poe_learn.update = lambda *a, **k: calls.append(k["skip_name"]) or {"auto": 0, "pairs": [], "videos": 0}
+        ps.poe_archive.archive = lambda *a, **k: None
+        self.addCleanup(lambda: (setattr(poe_learn, "update", keep[0]), setattr(ps.poe_archive, "archive", keep[1])))
+        with tempfile.TemporaryDirectory() as t:
+            t = Path(t)
+            (t / "詞庫.csv").write_text(HEAD, encoding="utf-8")
+            words = [{"w": c, "s": i * .3, "e": i * .3 + .3, "p": 1.0} for i, c in enumerate("今天天氣很好")]
+            (t / "片 原文.json").write_text(json.dumps(words), encoding="utf-8")
+            for extra in ([], ["--no-learn"]):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    ps.main([str(t / "片 原文.json"), "--vocab", str(t / "詞庫.csv"), "--out-dir", str(t), "--flat", *extra])
+        self.assertEqual(calls, ["片"])
+
     def test_drop_kana(self):
         keep, notes = ps.drop_kana(cues("ご視聴ありがとうございました", "我の最愛", "一般字幕"))
         self.assertEqual([c["text"] for c in keep], ["我の最愛", "一般字幕"])

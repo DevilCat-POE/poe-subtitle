@@ -103,7 +103,7 @@ def run_pack(words, manual, vocab):
         try:
             with contextlib.redirect_stdout(log):
                 poe_subtitle.main([str(tmp / "測試 原文.json"), "--vocab", str(vocab), "--out-dir", str(tmp),
-                                   "--flat", "--no-script"])
+                                   "--flat", "--no-script", "--no-learn"])
         finally:
             poe_archive.archive = archive
         fixed = poe_archive._srt_plain(tmp / "人工版.srt")

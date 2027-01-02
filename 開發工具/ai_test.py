@@ -47,7 +47,7 @@ def run_once(name, words, manual, vocab, proof=None):
             tmp = Path(tmp)
             (tmp / f"{name} 原文.json").write_bytes(words)
             (tmp / "人工版.srt").write_bytes(manual)
-            argv = [str(tmp / f"{name} 原文.json"), "--vocab", str(vocab), "--out-dir", str(tmp), "--flat", "--no-script"]
+            argv = [str(tmp / f"{name} 原文.json"), "--vocab", str(vocab), "--out-dir", str(tmp), "--flat", "--no-script", "--no-learn"]
             if proof:
                 poe_proof.proofread = call
                 argv.append("--ai-proof")
