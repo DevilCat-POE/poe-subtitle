@@ -7,6 +7,7 @@ import contextlib
 import csv
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -37,6 +38,10 @@ class LearnTest(unittest.TestCase):
         self.base = Path(t.name)
         self.vocab = self.base / "詞庫.csv"
         self.vocab.write_text(HEAD, encoding="utf-8")
+        self.downloads = self.base / "下載"
+        p = unittest.mock.patch.object(poe_learn, "PLACES", [self.downloads])
+        p.start()
+        self.addCleanup(p.stop)
 
     def video(self, name, tool, final, done=True):
         srt(self.base / "原文庫" / name / "工具原始字幕.srt", FILL + tool)
@@ -97,6 +102,22 @@ class LearnTest(unittest.TestCase):
         out.rename(new)
         (self.base / "原文庫" / "A" / "資訊.json").write_text(json.dumps({"字幕": str(new)}), encoding="utf-8")
         self.assertIn("節點之冠", self.learn()[0])
+
+    def test_corrected_copy_in_downloads_wins(self):
+        out = self.video("A 片", ["頭盔用節點之冠", "他說水晶之星", "三"], ["頭盔用節點之冠", "他說水晶之星", "四"])
+        good = self.downloads / "A_片_字幕_校正 (1).srt"
+        srt(good, FILL[:3] + ["大家記得按讚追蹤", "明天晚上再來看看", "頭盔用邪眼之冠", "他說水井之心", "三"])
+        srt(self.downloads / "別支 字幕_校正.srt", FILL + ["頭盔用先祖戰吼", "他說先祖戰吼", "三"])
+        self.assertEqual(self.learn()[0], {"節點之冠": "邪眼之冠", "水晶之星": "水井之心"})
+        os.utime(out, (2e9, 2e9))                                         # 後來又開過沒改完的那份，也不會拿錯
+        self.assertIn("節點之冠", self.learn()[0])
+        srt(good.with_name("A 片 English.srt"), ["This is a translation"] * 9)
+        self.assertIn("節點之冠", self.learn()[0])
+
+    def test_numbers_are_not_learned(self):
+        self.video("A", ["這個傷害是九十八趴"], ["這個傷害是九十趴"])
+        self.video("B", ["增加100的機率"], ["增加一般的機率"])
+        self.assertEqual(self.learn(), ({}, {}))
 
     def test_command_line(self):
         with contextlib.redirect_stdout(io.StringIO()) as out:

@@ -52,9 +52,10 @@ def _find(cues, t, want=None, slack=1.5, skip=()):
     return min(near)[2] if near else None
 
 
-def build(cues, flags, issues, suggested=(), sounds=None, doubts=(), past=()):
+def build(cues, flags, issues, suggested=(), sounds=None, doubts=(), past=(), low=True):
     """整理成選擇題，同一句的好幾個疑點合成一題。doubts：AI 覺得怪的 [(第幾句, 可能的整句, 哪裡怪)]；
-    past：使用者以前改過的 [(聽錯的, 正確的)]。sounds(句子) → [(聽到的, 可能是)]，用來替低信心的句子找候選。"""
+    past：使用者以前改過的 [(聽錯的, 正確的)]；low=False：只是辨識沒把握、沒有其他疑點的句子不問
+    （AI 整份看過時用：實測這種題目 340 題只有 47 題真的有錯，佔掉太多按的次數）。sounds(句子) → [(聽到的, 可能是)]，用來替低信心的句子找候選。"""
     found, notes = {}, []
 
     def item(i):
@@ -100,6 +101,8 @@ def build(cues, flags, issues, suggested=(), sounds=None, doubts=(), past=()):
         i = _find(cues, t) if kind in ("低信心", "疑似幻聽") else None
         if i is None:
             notes.append({"start": t, "text": f"{kind}：{msg}"})
+            continue
+        if kind == "低信心" and not low and i not in found:
             continue
         it = item(i)
         it["why"].append("辨識沒把握，請聽原音" if kind == "低信心" else "連續重複，可能是幻聽")

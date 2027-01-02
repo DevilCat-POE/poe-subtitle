@@ -3,7 +3,8 @@
 自動學習：你改好的字幕不用匯出、不用通知，下次產生字幕時會自己拿來學。
 
 每次辨識完，原文庫會留一份「工具原始字幕.srt」，並記下字幕輸出到哪裡。下一支影片開始時，
-把原文庫每支影片和你現在那份字幕比一次，改過的地方分成兩種：
+把原文庫每支影片和你改好的那份字幕比一次（輸出資料夾、下載、圖片、桌面、影片裡檔名有片名的 .srt，看 final_srt），
+改過的地方分成兩種：
   1. 很有把握的（改成遊戲名詞、字數一樣、4 個字以上、讀音像、不是日常用語、你別的影片也沒有這樣寫）
      → 個人自動學習術語補充.csv，下一支直接替換
   2. 其他的 → 只當線索：給 AI 校對參考，句子裡又出現同樣的字就列進逐項確認
@@ -25,10 +26,14 @@ import poe_phonetic as Q
 
 BASE = Path(__file__).resolve().parent
 RULES, MEMORY, SKIP = "個人自動學習術語補充.csv", "個人自動學習紀錄.json", "個人不要學.txt"
+PLACES = [Path.home() / x for x in ("Downloads", "Pictures", "Desktop", "Videos")]      # 改好的字幕另存時常放的地方（只看最外層）
+NOT_FINAL = (".備份", ".修正前")
 MAX_LEN = 8                                                 # 改一大段的是重寫句子，不是聽錯
 MIN_CHANGED = 10                                            # 沒有用逐項確認時，至少改這麼多處才算整支改完
 _CJK = re.compile(r"[一-鿿]")
 _WORDISH = re.compile(r"[一-鿿A-Za-z0-9%+]+")
+_NUMBER = re.compile(r"\d|^[零一二兩三四五六七八九十百千萬]+$")      # 數字每次都不一樣，學了只會亂提示
+_SAME = str.maketrans("它她妳", "他他你")
 
 
 def _changes(a, b):
@@ -65,7 +70,8 @@ def extract(a, b, common, known):
             if b[j1 - dx:j1] != a[x:i1] or b[j2:j2 + dr] != a[i2:r]:
                 continue
             w, z = a[x:r], b[j1 - dx:j2 + dr]
-            if not _WORDISH.fullmatch(w) or not _WORDISH.fullmatch(z) or w.lower() == z.lower():
+            if not _WORDISH.fullmatch(w) or not _WORDISH.fullmatch(z) or _NUMBER.search(w) \
+                    or w.lower().translate(_SAME) == z.lower().translate(_SAME):
                 break
             if size < 3 or common(w) or any(w in t for t in known):
                 continue
@@ -96,14 +102,33 @@ def _read(p):
         return {}
 
 
-def final_srt(d, out_dir=None):
-    """原文庫這支影片，使用者手上那份字幕在哪裡。舊的原文庫沒有記位置，就找輸出資料夾。"""
-    name = d.name
-    spots = [_read(d / "資訊.json").get("字幕")]
+def _flat(s):
+    return re.sub(r"[\s_]+", "", s).lower()
+
+
+def final_srt(d, a, out_dir=None):
+    """原文庫這支影片，使用者改好的是哪一份。回傳 (路徑, 內容, 和工具字幕 a 差幾處)，找不到就是 None。
+    他不一定改在輸出資料夾那份，也會另存成「<片名> 字幕_校正.srt」放在下載資料夾，所以名字裡有片名的都看：
+    內容要對得上（同名的別支影片、翻譯不算），改得明顯比較少的是沒改完的那份，剩下的用最後存檔的。"""
+    spots, folders = [_read(d / "資訊.json").get("字幕")], []
+    if spots[0]:
+        folders.append(Path(spots[0]).parent)
     if out_dir:
         o = Path(out_dir)
-        spots += [root / name / f"{name} 字幕.srt" for root in (o, o.parent)] + [o / f"{name} 字幕.srt"]
-    return next((Path(s) for s in spots if s and Path(s).is_file()), None)
+        folders += [o / d.name, o.parent / d.name, o]
+    for f in [*folders, *PLACES]:
+        try:
+            spots += [x for x in f.glob("*.srt") if _flat(d.name) in _flat(x.stem) and not x.stem.endswith(NOT_FINAL)]
+        except OSError:
+            continue
+    found = {}
+    for s in {Path(x).resolve() for x in spots if x and Path(x).is_file()}:
+        b = poe_archive._srt_plain(s)
+        if b and (a == b or difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() >= 0.7):
+            found[s] = b, len(_changes(a, b)) if a != b else 0
+    most = max((n for _, n in found.values()), default=0)
+    best = max((s for s, (_, n) in found.items() if n * 2 >= most), key=lambda s: s.stat().st_mtime, default=None)
+    return (best, *found[best]) if best else None
 
 
 def _finished(srt, n_changes):
@@ -126,18 +151,15 @@ def update(vocab_path, known, out_dir=None, archive=None, skip_name=None):
     videos, clean = {}, {}
     for d in archive.iterdir():
         tool = d / "工具原始字幕.srt"
-        srt = final_srt(d, out_dir) if tool.exists() and d.name != skip_name else None
-        if srt is None:
+        a = poe_archive._srt_plain(tool) if tool.exists() and d.name != skip_name else ""
+        final = final_srt(d, a, out_dir) if a else None
+        if final is None:
             if d.name in old:
                 videos[d.name] = old[d.name]                # 字幕搬走了，學過的留著
             continue
-        a, b = poe_archive._srt_plain(tool), poe_archive._srt_plain(srt)
-        if not a or not b:
-            continue
-        n = len(_changes(a, b)) if a != b else 0
-        # 內容差太多＝同名的別支影片，或是整份重寫，學了只會亂
-        if n and difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() >= 0.7:
-            videos[d.name] = {"time": srt.stat().st_mtime,
+        srt, b, n = final
+        if n:
+            videos[d.name] = {"time": srt.stat().st_mtime, "file": str(srt),
                               "pairs": [[w, z, c] for w, (z, c) in extract(a, b, common, known).items()]}
             if _finished(srt, n):
                 clean[d.name] = b.lower()
@@ -173,6 +195,8 @@ def main():
     vocab_path = BASE / "火炬和流亡詞彙庫.csv"
     v = ps.Vocab(vocab_path)
     r = update(vocab_path, v.known_terms() | v.protect, sys.argv[1] if len(sys.argv) > 1 else None)
+    for name, v in _read(vocab_path.with_name(MEMORY)).get("videos", {}).items():
+        print(f"{name}：{len(v['pairs'])} 組，用的是 {v.get('file', '以前學的')}")
     print(f"從 {r['videos']} 支改過的字幕學到 {len(r['pairs'])} 組寫法，其中 {r['auto']} 條會自動替換。")
     for w, z, name in r["pairs"]:
         print(f"  {w} → {z}　（{name}）")

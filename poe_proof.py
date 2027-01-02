@@ -68,6 +68,7 @@ ASK_SYSTEM = """你是《流亡黯道》（Path of Exile 1／2）繁體中文遊
 - 單看是正常的詞，但放在這句、這段話題裡不通（例：講裝備時出現「暴力加成」「電腦滿了」「戰王」；「跟線路戰鬥狀態」）。
 - 遊戲名詞、技能、裝備、人名寫法怪怪的，或是同一個東西前後寫法不一樣。
 - 數字、單位接起來不合理（例：加一拳法、八九十魔的damage、召喚88攻施速）。
+- 兩位數的 28、38…98：常常是「二十趴、三十趴…九十趴」聽錯，講加成或機率時要挑，options 第一個給 20%、30%…90%（例：提升28移動速度→提升20%移動速度）；講金額、等級、件數時不用。
 - 句子後面有〔他以前改過〕〔可能聽錯〕〔辨識沒把握〕的，多看一眼；文意通就不用挑。
 不要挑的：
 - 口語贅字、重複、講到一半、斷句斷在奇怪的地方、沒有標點、語氣詞。
@@ -457,10 +458,10 @@ def parse_asks(txt):
 def find_doubts(cues, vocab, provider=None, progress=print, call_fn=None, title="", topics=(), hints=None, low_conf=0.0,
                 fixed=(), past=()):
     """校對完再看一次，挑出可能還有錯的句子給使用者確認；不改字幕。
-    回傳 [(第幾句, 可能的整句清單, 哪裡怪)]；連不上 AI 就回傳已經看完的部分。"""
+    回傳 ([(第幾句, 可能的整句清單, 哪裡怪)], 是否整份都看完)；中途連不上 AI 就回傳已經看完的部分。"""
     p, key, model = T.pick_provider(provider)
     if not key and call_fn is None:
-        return []
+        return [], False
     fn = call_fn or (lambda prompt: call(p, key, model, prompt, ASK_SYSTEM))
     terms = Terms(vocab)
     idx = [i for i, c in enumerate(cues) if c["text"].strip()]
@@ -495,4 +496,4 @@ def find_doubts(cues, vocab, provider=None, progress=print, call_fn=None, title=
     with ThreadPoolExecutor(WORKERS) as ex:
         for res in ex.map(run, batches):
             out += [(i, opts, why) for i, (opts, why) in sorted(res.items())]
-    return out
+    return out, done[0] == len(batches)

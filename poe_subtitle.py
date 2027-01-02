@@ -36,7 +36,7 @@ try:
 except Exception:                      # 讀音比對是加分功能，缺檔或缺套件就略過
     poe_phonetic = None
 
-VERSION = "0.1.80"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
+VERSION = "0.1.81"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
 
 CJK = r"一-鿿"
 CJK_RE = re.compile(f"[{CJK}]")
@@ -1469,7 +1469,7 @@ def main(argv=None):
         cues, tnotes = drop_tail_hallucination(cues)
         issues = check_cues(cues, max(args.max_width, args.cjk_width) * args.lines, args.max_dur) + dnotes + notes + tnotes + snotes + jnotes
 
-    ai, doubts = None, []
+    ai, doubts, looked = None, [], False
     if args.ai_proof:                                    # AI 校對：抓詞庫沒抓到的錯字
         hints = hints_by_cue(flags, cues, 0.0 if ext in (".srt", ".sbv", ".vtt") else args.offset)
         try:
@@ -1477,7 +1477,7 @@ def main(argv=None):
                                      title=stem if CJK_RE.search(stem) else "", topics=keywords + topics,
                                      hints=hints, low_conf=LOW_CONF, past=past)
             if ai[2]:                                       # 修完再看一次，把還是怪怪的句子挑出來問
-                doubts = poe_proof.find_doubts(cues, args.vocab, args.ai_provider or None,
+                doubts, looked = poe_proof.find_doubts(cues, args.vocab, args.ai_provider or None,
                                                title=stem if CJK_RE.search(stem) else "", topics=keywords + topics,
                                                hints=hints, low_conf=LOW_CONF, past=past)
                 print(f"AI 挑出 {len(doubts)} 句可能還有錯，列進逐項確認")
@@ -1499,7 +1499,7 @@ def main(argv=None):
     if ext not in (".srt", ".sbv", ".vtt"):              # 提示的時間是原音的，字幕有整體延後
         open_flags = [(t + args.offset, k, m) for t, k, m in open_flags]
     known_sounds = poe_proof.SoundIndex(known).find if pidx is not None else None
-    todo = poe_confirm.build(cues, open_flags, issues, ai[1] if ai else (), known_sounds, doubts, past)
+    todo = poe_confirm.build(cues, open_flags, issues, ai[1] if ai else (), known_sounds, doubts, past, low=not looked)
     if ext not in (".srt", ".sbv", ".vtt", ".json"):
         todo["media"] = str(src.resolve())               # 確認時可以聽原音
     poe_confirm.save(out / f"{stem} 字幕.srt", todo)

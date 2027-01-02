@@ -51,6 +51,14 @@ class ConfirmTest(unittest.TestCase):
         self.assertEqual(items[0]["options"][1]["text"], "先祖戰吼太強")
         self.assertEqual(len(items[1]["options"]), 1)                   # 猜不出來也要問
 
+    def test_low_confidence_alone_is_not_asked_after_ai(self):
+        cs = [{"start": i * 2.0, "end": i * 2.0 + 1.9, "text": t} for i, t in enumerate(["一切正常", "怪怪的字"])]
+        low = [(0.0, "低信心", "信心 0.1"), (2.0, "低信心", "信心 0.1")]
+        self.assertEqual(len(pc.build(cs, [], low)["items"]), 2)
+        d = pc.build(cs, [], low, doubts=[(1, [], "不通")], low=False)
+        self.assertEqual([it["text"] for it in d["items"]], ["怪怪的字"])
+        self.assertEqual(d["items"][0]["options"][-1]["text"], "")       # 可疑又沒把握的，還是可以整句刪掉
+
     def test_never_more_than_three_options(self):
         d = pc.build(self.cues, [(0.5, "疑似遊戲名詞", f"四重 → {x}？") for x in ("侍從", "試種", "視眾")], [])
         self.assertEqual(len(d["items"][0]["options"]), 3)
