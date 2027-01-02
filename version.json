@@ -1,6 +1,6 @@
 {
-  "version": "0.1.82",
-  "notes": "沿用聽過的字時也會自動學習；找可疑句子時會顯示進度。",
+  "version": "0.1.83",
+  "notes": "AI 校對可以改用你電腦上的 Claude Code（預設關閉）。",
   "obsolete": [
     "SubtitleAI_Studio.exe",
     "啟動字幕工具.bat",

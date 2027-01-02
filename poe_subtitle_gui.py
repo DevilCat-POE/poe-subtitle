@@ -55,6 +55,7 @@ try:                                          # 石刻按鈕、標題列（需�
 except Exception:
     poe_art = None
 
+import poe_claude  # noqa: E402
 import updater  # noqa: E402
 
 
@@ -952,7 +953,7 @@ class App(_Root):
         self.text(x0, y, "提示　" + TIPS[self.tip_i % len(TIPS)], tags=("ui", "tiptext"), font="s", fill=CURRENCY, anchor="w")
         x = x1
         zname = dict(self.ZOOMS).get(self.z, "大")
-        items = [("proof", "AI 校對：" + ("開" if self.cfg.get("ai_proof", True) else "關"), self.toggle_proof),
+        items = [("proof", "AI 校對：" + self._proof_name(), self.toggle_proof),
                  ("aikey", "AI 金鑰", lambda e: self.edit_ai_key()),
                  ("zoom", "字體：" + zname, self.cycle_zoom),
                  ("issue", "回報問題", lambda e: webbrowser.open(updater.ISSUES_URL)),
@@ -1195,10 +1196,17 @@ class App(_Root):
         finally:
             m.grab_release()
 
+    def _proof_name(self):
+        return "關" if not self.cfg.get("ai_proof", True) else "Claude" if self.cfg.get("ai_claude") else "開"
+
     def toggle_proof(self, *_):
-        on = not self.cfg.get("ai_proof", True)
-        self.set_cfg(ai_proof=on)
-        if on and not self._ai_ready():
+        """關 → 開（用 AI 金鑰）→ Claude（用這台電腦上已登入的 Claude Code）→ 關"""
+        now = self._proof_name()
+        if now == "開" and poe_claude.find_exe():
+            self.set_cfg(ai_claude=True)
+            return self.say("（改用這台電腦上的 Claude Code 校對，算你自己的 Claude 方案額度，每支多等約 3～5 分鐘；叫不到就改用 AI 金鑰）\n", "dim")
+        self.set_cfg(ai_proof=now == "關", ai_claude=False)
+        if now == "關" and not self._ai_ready():
             self.say("（AI 校對需要 AI 金鑰，跟翻譯共用；點下方「AI 金鑰」設定）\n", "warn")
 
     def toggle_auto(self, *_):
@@ -1499,7 +1507,7 @@ class App(_Root):
             argv.append("--pack-only")                   # 只打包，不校正
         elif st["kind"] == "srt":
             argv.append("--no-pack")                     # 校正錯字不再順便產生學習包（改用「產生學習包」按鈕）
-        if not pack and c.get("ai_proof", True) and self._ai_ready():
+        if not pack and c.get("ai_proof", True) and (self._ai_ready() or c.get("ai_claude")):
             argv.append("--ai-proof")                    # 有設定 AI 金鑰才會跑，沒有就照舊
         env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
         try:

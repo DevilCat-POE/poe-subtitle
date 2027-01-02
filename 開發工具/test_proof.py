@@ -13,6 +13,7 @@ import urllib.error
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import poe_claude  # noqa: E402
 import poe_phonetic  # noqa: E402
 import poe_proof  # noqa: E402
 import poe_subtitle as ps  # noqa: E402
@@ -189,6 +190,72 @@ class PipelineTest(unittest.TestCase):
             self.assertEqual(topics, ["先祖戰吼"])
             m = poe_phonetic.KeywordMatcher(topics, near_min=4)
             self.assertTrue("".join(u[0] for u in ps.apply_keywords(units, m, [], [])).endswith("按下先祖戰吼"))
+
+
+class ClaudeTest(unittest.TestCase):
+    setUp, write = ProofTest.setUp, ProofTest.write
+
+    def review(self, cs, answer, **kw):
+        prompts = []
+
+        def fn(prompt):
+            prompts.append(prompt)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        return poe_claude.review(cs, self.vocab, progress=lambda *_: None, ask_fn=fn, **kw), prompts
+
+    def test_review(self):
+        cs = cues("召喚四重來玩", "今天花了3低", "天氣很好", "賣糖職任", "不用改")
+        got, prompts = self.review(cs, "好的：" + json.dumps({"fix": [
+            {"id": 1, "zh": "召喚侍從來玩", "sure": True}, {"id": 2, "zh": "今天花了3D", "sure": False},
+            {"id": 3, "zh": "完全不一樣的另外一句", "sure": True}, {"id": 99, "zh": "沒有這句", "sure": True}],
+            "doubt": [{"id": 4, "options": ["埋藏之刃"], "why": "不成詞"}]}, ensure_ascii=False),
+            title="測試片", past=[("賣糖", "埋藏")])
+        applied, suggested, doubts = got
+        self.assertEqual([c["text"] for c in cs], ["召喚侍從來玩", "今天花了3低", "天氣很好", "賣糖職任", "不用改"])
+        self.assertEqual(len(applied), 1)
+        self.assertEqual({x[2] for x in suggested}, {"今天花了3D", "完全不一樣的另外一句"})      # 差太多的改成問
+        self.assertEqual(doubts, [(3, ["埋藏之刃"], "不成詞")])
+        for want in ("測試片", "四重→侍從", "〔他以前改過：賣糖→埋藏〕"):
+            self.assertIn(want, prompts[0])
+
+    def test_failure_keeps_cues(self):
+        for bad in (RuntimeError("額度用完"), "看不懂", '{"fix":[{"id":"x"}]}', "[]"):
+            cs = cues("召喚四重來玩")
+            self.assertIsNone(self.review(cs, bad)[0])
+            self.assertEqual(cs[0]["text"], "召喚四重來玩")
+
+    def test_falls_back(self):
+        """Claude 失敗時要照樣跑原本的 AI 校對。"""
+        keep = poe_claude.review, poe_proof.proofread, poe_proof.find_doubts
+        called = []
+        poe_claude.review = lambda *a, **k: None
+        poe_proof.proofread = lambda *a, **k: called.append("proof") or ([], [], True)
+        poe_proof.find_doubts = lambda *a, **k: called.append("doubt") or ([], True)
+        try:
+            with tempfile.TemporaryDirectory() as t, contextlib.redirect_stdout(io.StringIO()):
+                p = Path(t) / "片.srt"
+                p.write_text("1\n00:00:01,000 --> 00:00:02,000\n召喚四重\n", encoding="utf-8")
+                ps.main([str(p), "--vocab", str(self.vocab), "--out-dir", t, "--flat", "--no-pack", "--ai-claude"])
+        finally:
+            poe_claude.review, poe_proof.proofread, poe_proof.find_doubts = keep
+        self.assertEqual(called, ["proof", "doubt"])
+
+    def test_api_key_not_passed(self):
+        import os
+        import subprocess
+        from unittest import mock
+        seen = {}
+
+        def run(cmd, **kw):
+            seen.update(kw, cmd=cmd)
+            return subprocess.CompletedProcess(cmd, 0, json.dumps({"is_error": True, "result": "limit"}).encode(), b"")
+        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "x"}), mock.patch("poe_claude.find_exe", lambda: "claude"), \
+                mock.patch("subprocess.run", run), self.assertRaises(RuntimeError):
+            poe_claude.ask("字幕")
+        self.assertNotIn("ANTHROPIC_API_KEY", seen["env"])
+        self.assertEqual(seen["cmd"][seen["cmd"].index("--tools") + 1], "")
 
 
 class VocabPathTest(unittest.TestCase):
