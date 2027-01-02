@@ -49,6 +49,12 @@ fix 只列有改的句子；有九成把握 sure 為 true，比較像猜的為 f
 - 他／它、的／地／得、啦／啊、做法／作法 一律不動。
 - 每一句不通順的句子都要交代：要嘛在 fix，要嘛在 doubt，不可以略過不提。"""
 
+ASK_RULES = F.ASK_SYSTEM.replace("你的工作：", """先讀完整支字幕，弄懂影片在講什麼、反覆出現哪些技能、裝備、人名，再從第一句逐句檢查到最後一句。
+
+你的工作：""", 1).replace("不要挑的：", """- 〔另一次聽到：…〕是另一個辨識模型聽同一段聲音的結果。兩邊用字不一樣，而且換過去也通、意思不同的要挑，把另一次的寫法放進 options；另一次明顯亂聽、只差語氣詞的不用挑。
+- 單看通順，但換成一個同音或近音的字更合理、更像他會講的話（例：會買→回賣、有用→要用）。
+不要挑的：""", 1)
+
 
 def _waiting(stop, t0, progress):
     """Claude 看完才會一次回答，中間每 10 秒報一次時間，才不會看起來像當掉。"""
@@ -71,7 +77,7 @@ def find_exe():
     return None
 
 
-def ask(prompt, model="opus"):
+def ask(prompt, model="opus", rules_text=RULES):
     """回傳 Claude 的回答；有問題就丟 RuntimeError（訊息可以直接給使用者看）。"""
     exe = find_exe()
     if not exe:
@@ -80,7 +86,7 @@ def ask(prompt, model="opus"):
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("CLAUDE", "ANTHROPIC"))}
     with tempfile.TemporaryDirectory() as t:
         rules = Path(t) / "rules.md"
-        rules.write_text(RULES, encoding="utf-8")
+        rules.write_text(rules_text, encoding="utf-8")
         try:
             r = subprocess.run([exe, "-p", "--model", model, "--tools", "", "--setting-sources", "", "--no-session-persistence",
                                 "--system-prompt-file", str(rules), "--output-format", "json"],
@@ -112,36 +118,50 @@ def parse(text):
     return fix, doubt
 
 
-def review(cues, vocab, script_lines=None, title="", topics=(), hints=None, low_conf=0.0, past=(), progress=print, ask_fn=ask, heard=None):
-    """cues 就地修改。成功回傳 (套用清單, 建議清單, 可疑句子)，格式和 poe_proof 相同；失敗回傳 None，cues 不變。"""
-    t0, hints, heard = time.time(), hints or {}, heard or {}
+def _parts(cues):
+    idx = [i for i, c in enumerate(cues) if c["text"].strip()]
+    return [idx[k:k + PART] for k in range(0, len(idx), PART)]
+
+
+def _builder(cues, vocab, script_lines, title, topics, hints, low_conf, past, heard):
+    """回傳「第幾句們 → 要給 Claude 看的內容」。"""
+    hints, heard = hints or {}, heard or {}
     terms = F.Terms(vocab)
     sounds = F.SoundIndex(terms.core | {t for t, pri in terms.terms.items() if pri >= 2} | set(topics))
-    idx = [i for i, c in enumerate(cues) if c["text"].strip()]
-    parts = [idx[k:k + PART] for k in range(0, len(idx), PART)]
     script = "\n".join(script_lines or ())
+
+    def build(part):
+        near, rows = {}, []
+        for k in range(0, len(part), F.BATCH):
+            near.update(dict.fromkeys(terms.pick("".join(cues[i]["text"] for i in part[k:k + F.BATCH]), 120)))
+        for i in part:
+            flat = F._norm(cues[i]["text"])
+            hs = [h for h in hints.get(i, []) if h[0].lower() in flat.lower()]
+            hs += [h for h in sounds.find(flat, topics) if h not in hs]
+            rows.append(f"{i + 1}\t{cues[i]['text']}"
+                        + F._mark(hs[:4], cues[i].get("conf", 1.0) < low_conf, [x for x in past if x[0] in flat])
+                        + (f"〔另一次聽到：{heard[i]}〕" if i in heard else ""))
+        head = [("影片名稱", title), ("本片名詞", "、".join(topics)), ("惡魔貓常用的遊戲用語", "、".join(sorted(terms.core))),
+                ("讀音或字形接近的遊戲術語", "、".join(near)),
+                ("他以前在別的影片改過的錯字（看文意，不是每次都要改）", "、".join(f"{a}→{b}" for a, b in past[:F.PAST])),
+                ("講稿", script if len(script) <= 12000 else ""),
+                ("字幕（句號<TAB>內容<TAB>提示）", "\n".join(rows))]
+        return "\n\n".join(f"{a}：\n{b}" for a, b in head if b)
+    return build
+
+
+def review(cues, vocab, script_lines=None, title="", topics=(), hints=None, low_conf=0.0, past=(), progress=print, ask_fn=ask, heard=None):
+    """cues 就地修改。成功回傳 (套用清單, 建議清單, 可疑句子)，格式和 poe_proof 相同；失敗回傳 None，cues 不變。"""
+    t0 = time.time()
+    parts = _parts(cues)
+    build = _builder(cues, vocab, script_lines, title, topics, hints, low_conf, past, heard)
     fixes, doubts, stop = [], [], threading.Event()
-    progress(f"Claude 校對：一次看完整支 {len(idx)} 句，大約要 3～5 分鐘")
+    progress(f"Claude 校對：一次看完整支 {sum(map(len, parts))} 句，大約要 3～5 分鐘")
     threading.Thread(target=_waiting, args=(stop, t0, progress), daemon=True).start()
     try:
         for n, part in enumerate(parts):
             progress(f"AI 校對進度 {n}/{len(parts)}")
-            near, rows = {}, []
-            for k in range(0, len(part), F.BATCH):
-                near.update(dict.fromkeys(terms.pick("".join(cues[i]["text"] for i in part[k:k + F.BATCH]), 120)))
-            for i in part:
-                flat = F._norm(cues[i]["text"])
-                hs = [h for h in hints.get(i, []) if h[0].lower() in flat.lower()]
-                hs += [h for h in sounds.find(flat, topics) if h not in hs]
-                rows.append(f"{i + 1}\t{cues[i]['text']}"
-                            + F._mark(hs[:4], cues[i].get("conf", 1.0) < low_conf, [x for x in past if x[0] in flat])
-                            + (f"〔另一次聽到：{heard[i]}〕" if i in heard else ""))
-            head = [("影片名稱", title), ("本片名詞", "、".join(topics)), ("惡魔貓常用的遊戲用語", "、".join(sorted(terms.core))),
-                    ("讀音或字形接近的遊戲術語", "、".join(near)),
-                    ("他以前在別的影片改過的錯字（看文意，不是每次都要改）", "、".join(f"{a}→{b}" for a, b in past[:F.PAST])),
-                    ("講稿", script if len(script) <= 12000 else ""),
-                    ("字幕（句號<TAB>內容<TAB>提示）", "\n".join(rows))]
-            fix, doubt = parse(ask_fn("\n\n".join(f"{a}：\n{b}" for a, b in head if b)))
+            fix, doubt = parse(ask_fn(build(part)))
             own = set(part)
             fixes += [x for x in fix if x[0] in own]
             doubts += [x for x in doubt if x[0] in own]
@@ -164,3 +184,22 @@ def review(cues, vocab, script_lines=None, title="", topics=(), hints=None, low_
             suggested[i] = (cues[i]["start"], old, new, "Claude 沒把握")
     progress(f"Claude 校對完成：自動修正 {len(applied)} 句，建議 {len(suggested)} 句，花了 {time.time() - t0:.0f} 秒")
     return applied, list(suggested.values()), sorted({x[0]: x for x in doubts}.values())
+
+
+def find_doubts(cues, vocab, title="", topics=(), hints=None, low_conf=0.0, past=(), progress=print, ask_fn=None, heard=None):
+    """校對完再看一次，挑出可能還有錯的句子給使用者確認；不改字幕。格式和 poe_proof.find_doubts 相同。"""
+    fn = ask_fn or (lambda p: ask(p, rules_text=ASK_RULES))
+    build = _builder(cues, vocab, None, title, topics, hints, low_conf, past, heard)
+    out, stop = {}, threading.Event()
+    progress("Claude 再看一次，挑出可能還有錯的句子")
+    threading.Thread(target=_waiting, args=(stop, time.time(), progress), daemon=True).start()
+    try:
+        for part in _parts(cues):
+            got = F.parse_asks(fn(build(part)))
+            out.update({i: got[i + 1] for i in part if i + 1 in got})
+    except Exception as e:                                  # noqa: BLE001  挑不成就改用原本的 AI 挑
+        progress(f"提醒：{e}。")
+        return [], False
+    finally:
+        stop.set()
+    return [(i, opts, why) for i, (opts, why) in sorted(out.items())], True

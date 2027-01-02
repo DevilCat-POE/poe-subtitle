@@ -1481,7 +1481,7 @@ def main(argv=None):
             know = dict(title=stem if CJK_RE.search(stem) else "", topics=keywords + topics, hints=hints,
                         low_conf=LOW_CONF, past=past)
             if args.ai_claude or (poe_claude.enabled() and not args.ai_provider):      # 自己電腦上的 Claude Code，叫不到就照舊
-                heard = None
+                heard = again = None
                 media = src if ext not in (".srt", ".sbv", ".vtt", ".json") else Path(args.audio) if args.audio else None
                 if poe_claude.find_exe() and poe_second.available() and not args.no_second and media and media.is_file():
                     try:                                    # 聽不成不可以害校對也沒做
@@ -1489,20 +1489,25 @@ def main(argv=None):
                         u = words_to_units(more)
                         to_traditional(u, conv)
                         u = apply_phonetic(apply_keywords(apply_auto(u, vocab, []), matcher, [], []), pidx, [])
-                        again = build_cues(units_to_chars(u), args.max_width, args.max_dur, args.gap, args.lines, args.cjk_width, offset=args.offset)
-                        heard = poe_second.compare(cues, drop_kana(again)[0])
+                        again = drop_kana(build_cues(units_to_chars(u), args.max_width, args.max_dur, args.gap, args.lines, args.cjk_width,
+                                                     offset=args.offset))[0]
+                        heard = poe_second.compare(cues, again)
                         print(f"兩次聽到不一樣的有 {len(heard)} 句，一起給 Claude 參考", flush=True)
                     except Exception as e:                  # noqa: BLE001
                         print(f"提醒：沒辦法再聽一次（{e}），直接校對。")
                 got = poe_claude.review(cues, args.vocab, script, heard=heard, **know)
                 if got:
                     ai, doubts, looked = (got[0], got[1], True), got[2], True
+                    more, asked_all = poe_claude.find_doubts(cues, args.vocab, heard=poe_second.compare(cues, again or []), **know)
                 else:
                     print("改用原本的 AI 校對。")
             if ai is None:
+                asked_all = False
                 ai = poe_proof.proofread(cues, args.vocab, script, args.ai_provider or None, **know)
             if ai[2]:                                       # 修完再看一次，把還是怪怪的句子挑出來問
-                more, done = poe_proof.find_doubts(cues, args.vocab, args.ai_provider or None, **know)
+                done = asked_all
+                if not done:                                # Claude 沒挑成，改用原本的 AI 挑
+                    more, done = poe_proof.find_doubts(cues, args.vocab, args.ai_provider or None, **know)
                 asked = {i for i, _, _ in more}
                 doubts, looked = more + [x for x in doubts if x[0] not in asked], looked or done
                 print(f"AI 挑出 {len(doubts)} 句可能還有錯，列進逐項確認")
