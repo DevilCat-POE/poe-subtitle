@@ -56,6 +56,27 @@ SYSTEM = """你是《流亡黯道》（Path of Exile 1／2）繁體中文遊戲�
 - 很確定是聽錯時 "sure": true；有點猜的 "sure": false。"""
 
 
+# 修完之後再看一次，專門找「看起來還是怪怪的」句子，做成逐項確認的題目；猜錯沒關係，所以標準比校對寬
+ASK_SYSTEM = """你是《流亡黯道》（Path of Exile 1／2）繁體中文遊戲影片字幕的檢查員。字幕來自台灣實況主「惡魔貓」的口說，由語音辨識產生，已經自動修過一輪，但還剩下不少聽錯的字。
+
+你的工作：挑出「很可能還有字聽錯」的句子，讓他本人聽原音確認。你不會直接改字幕，所以猜不出正確答案的也要挑出來。
+要挑的：
+- 有一段字湊在一起不成詞、不像人會說的話（例：莊怒、消卸成、攻勢之物、八池探險）。
+- 單看是正常的詞，但放在這句、這段話題裡不通（例：講裝備時出現「暴力加成」「電腦滿了」「戰王」；「跟線路戰鬥狀態」）。
+- 遊戲名詞、技能、裝備、人名寫法怪怪的，或是同一個東西前後寫法不一樣。
+- 數字、單位接起來不合理（例：加一拳法、八九十魔的damage、召喚88攻施速）。
+- 句子後面有〔他以前改過〕〔可能聽錯〕〔辨識沒把握〕的，多看一眼；文意通就不用挑。
+不要挑的：
+- 口語贅字、重複、講到一半、斷句斷在奇怪的地方、沒有標點、語氣詞。
+- 他常用的暱稱和簡稱（冰噴、點傷、開荒、刷圖、核平圖、瓦、塗油、猴戲…）和「遊戲用語」清單裡已經寫對的詞。
+- 只是空格、大小寫、數字寫法（28／二十八）、他／它 這類不影響意思的差別。
+
+options：依「讀音相近」加上文意，猜他原本說的是什麼，給 1～3 種修正後的整句，最可能的放前面；只改聽錯的那幾個字，其他字照抄。完全猜不出來就給空陣列 []。
+why：用十個字以內寫哪裡怪（例：「戰王」不成詞）。
+
+輸出格式：只回傳 JSON：{"ask":[{"id":句號,"options":["修正後的整句"],"why":"哪裡怪"}]}，沒有可疑的就回 {"ask":[]}。"""
+
+
 # ───────────── 遊戲術語：從詞庫挑跟這批字幕有關的 ─────────────
 class Terms:
     def __init__(self, vocab):
@@ -173,7 +194,7 @@ def _mark(hints, unsure):
     return "\t" + out if out else ""
 
 
-def build_prompt(batch, before, after, terms, script, core=(), title="", topics=(), marks=None, fixed=()):
+def build_prompt(batch, before, after, terms, script, core=(), title="", topics=(), marks=None, fixed=(), past=()):
     # 固定的部分放最前面（每批都一樣），AI 服務會快取，費用更低
     parts = []
     if core:
@@ -186,6 +207,8 @@ def build_prompt(batch, before, after, terms, script, core=(), title="", topics=
         parts.append("講稿（參考用）：\n" + script)
     if fixed:
         parts.append("本片已修正的錯字：\n" + "、".join(f"{a}→{b}" for a, b in fixed))
+    if past:
+        parts.append("他以前在別的影片改過的錯字（聽錯的→正確；看文意，不是每次都要改）：\n" + "、".join(f"{a}→{b}" for a, b in past))
     if terms:
         parts.append("跟這段字幕讀音或字形接近的遊戲術語（正確寫法）：\n" + "、".join(terms))
     parts.append("前文（只供理解，不要修改）：\n" + ("\n".join(before) or "（影片開頭）"))
@@ -195,22 +218,22 @@ def build_prompt(batch, before, after, terms, script, core=(), title="", topics=
     return "\n\n".join(parts)
 
 
-def call(provider, key, model, prompt):
+def call(provider, key, model, prompt, system=SYSTEM):
     """沿用翻譯的連線設定（網址、金鑰），系統指示換成校對用的。"""
     if provider == "claude":
-        body = {"model": model, "max_tokens": 8000, "temperature": 0.1, "system": SYSTEM,
+        body = {"model": model, "max_tokens": 8000, "temperature": 0.1, "system": system,
                 "messages": [{"role": "user", "content": prompt}]}
         d = T._post(T.PROVIDERS["claude"]["url"], body, {"x-api-key": key, "anthropic-version": "2023-06-01"})
         return "".join(b.get("text", "") for b in d.get("content", []) if b.get("type") == "text")
     if provider == "gemini":
         url = T.PROVIDERS["gemini"]["url"].format(model=model)
-        body = {"systemInstruction": {"parts": [{"text": SYSTEM}]},
+        body = {"systemInstruction": {"parts": [{"text": system}]},
                 "contents": [{"role": "user", "parts": [{"text": prompt}]}],
                 "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json"}}
         d = T._post(url, body, {"x-goog-api-key": key})
         return "".join(x.get("text", "") for x in d["candidates"][0]["content"]["parts"])
     body = {"model": model, "temperature": 0.1, "response_format": {"type": "json_object"},
-            "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}]}
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}]}
     d = T._post(T.PROVIDERS[provider]["url"], body, {"Authorization": "Bearer " + key})
     return d["choices"][0]["message"]["content"]
 
@@ -410,3 +433,63 @@ def proofread(cues, vocab, script_lines=None, provider=None, progress=print, cal
         spread()
     progress(f"AI 校對完成：自動修正 {len(applied)} 句，建議 {len(suggested)} 句（請看報告）")
     return applied, list(suggested.values()), complete
+
+
+def parse_asks(txt):
+    m = re.search(r"\{.*\}", txt.strip(), re.S)
+    d = json.loads(m.group(0) if m else txt)
+    out = {}
+    for r in (d.get("ask") if isinstance(d, dict) else d) or []:
+        try:
+            opts = [re.sub(r"\s*〔.*?〕", "", str(x)).strip() for x in (r.get("options") or [])]
+            out[int(r["id"])] = [x for x in opts if x], str(r.get("why", "") or "").strip()
+        except Exception:                                 # noqa: BLE001
+            continue
+    return out
+
+
+def find_doubts(cues, vocab, provider=None, progress=print, call_fn=None, title="", topics=(), hints=None, low_conf=0.0,
+                fixed=(), past=()):
+    """校對完再看一次，挑出可能還有錯的句子給使用者確認；不改字幕。
+    回傳 [(第幾句, 可能的整句清單, 哪裡怪)]；連不上 AI 就回傳已經看完的部分。"""
+    p, key, model = T.pick_provider(provider)
+    if not key and call_fn is None:
+        return []
+    fn = call_fn or (lambda prompt: call(p, key, model, prompt, ASK_SYSTEM))
+    terms = Terms(vocab)
+    idx = [i for i, c in enumerate(cues) if c["text"].strip()]
+    batches = [idx[k:k + BATCH] for k in range(0, len(idx), BATCH)]
+    hints, done = hints or {}, [0]
+
+    def run(b):
+        text = _norm("".join(cues[i]["text"] for i in b))
+        marks = {}
+        for i in b:
+            flat = _norm(cues[i]["text"])
+            old = [(x, y) for x, y in past if x in flat]
+            marks[i + 1] = _mark([h for h in hints.get(i, []) if h[0].lower() in flat.lower()][:4],
+                                 cues[i].get("conf", 1.0) < low_conf)
+            if old:
+                marks[i + 1] = (marks[i + 1] or "\t") + "〔他以前改過：" + "、".join(f"{x}→{y}" for x, y in old[:3]) + "〕"
+        prompt = build_prompt([(i + 1, cues[i]["text"]) for i in b],
+                              [cues[i]["text"] for i in range(max(0, b[0] - CTX), b[0])],
+                              [cues[i]["text"] for i in range(b[-1] + 1, min(len(cues), b[-1] + 1 + CTX))],
+                              terms.pick(text, 120), "", terms.core, title, topics, marks, fixed)
+        for _ in range(3):
+            try:
+                r = parse_asks(fn(prompt))
+                done[0] += 1
+                progress(f"AI 找可疑的句子 {done[0]}/{len(batches)}")
+                return {i: r[i + 1] for i in b if i + 1 in r}
+            except urllib.error.HTTPError as e:
+                if e.code in (401, 402, 403):
+                    return {}
+            except (ValueError, KeyError, IndexError, TypeError, AttributeError, OSError):
+                continue
+        return {}
+
+    out = []
+    with ThreadPoolExecutor(WORKERS) as ex:
+        for res in ex.map(run, batches):
+            out += [(i, opts, why) for i, (opts, why) in sorted(res.items())]
+    return out
