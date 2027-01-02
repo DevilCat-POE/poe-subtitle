@@ -36,7 +36,7 @@ try:
 except Exception:                      # 讀音比對是加分功能，缺檔或缺套件就略過
     poe_phonetic = None
 
-VERSION = "0.1.81"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
+VERSION = "0.1.82"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
 
 CJK = r"一-鿿"
 CJK_RE = re.compile(f"[{CJK}]")
@@ -1361,7 +1361,7 @@ def main(argv=None):
             out = out / folder
     out.mkdir(parents=True, exist_ok=True)
     vocab, past = Vocab(args.vocab, args.game), []
-    if src.suffix.lower() not in (".srt", ".sbv", ".vtt", ".json") and not args.no_learn:
+    if src.suffix.lower() not in (".srt", ".sbv", ".vtt") and not args.no_learn:
         try:                                            # 先把使用者改好的字幕學起來；學不成不可以害字幕產生不出來
             import poe_learn
             got = poe_learn.update(args.vocab, vocab.known_terms() | vocab.protect, out, skip_name=poe_archive._safe(stem))
@@ -1503,7 +1503,9 @@ def main(argv=None):
     if ext not in (".srt", ".sbv", ".vtt", ".json"):
         todo["media"] = str(src.resolve())               # 確認時可以聽原音
     poe_confirm.save(out / f"{stem} 字幕.srt", todo)
-    print(f"完成：{len(cues)} 句字幕，自動替換 {len(auto_log)} 處，待確認 {len(todo['items']) + len(todo['notes'])} 項。")
+    print(f"完成：{len(cues)} 句字幕，自動替換 {len(auto_log)} 處，待確認 {len(todo['items'])} 項。")
+    if todo["notes"]:
+        print(f"另有 {len(todo['notes'])} 則提醒，只列出來給你看，不用回答。")
     print(f"輸出資料夾：{out.resolve()}")
 
 

@@ -1561,6 +1561,10 @@ class App(_Root):
                 st["out_path"] = m.group(1).strip()
                 st["out_dir"] = str(Path(st["out_path"]).parent)
                 continue
+            m = re.search(r"AI 找可疑的句子 (\d+)/(\d+)", ln)
+            if m:
+                st.update(frac=0.98, stage="AI 找可疑的句子", detail=f"已看 {m[1]} / {m[2]} 批")
+                continue
             m = re.search(r"AI 校對進度 (\d+)/(\d+)", ln)
             if m:
                 a, b = int(m.group(1)), max(1, int(m.group(2)))
