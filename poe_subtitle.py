@@ -38,7 +38,7 @@ try:
 except Exception:                      # 讀音比對是加分功能，缺檔或缺套件就略過
     poe_phonetic = None
 
-VERSION = "0.1.84"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
+VERSION = "0.1.85"  # 每次更新請遞增最後一碼，並寫進 更新紀錄.txt
 
 CJK = r"一-鿿"
 CJK_RE = re.compile(f"[{CJK}]")
@@ -1474,7 +1474,8 @@ def main(argv=None):
         cues, tnotes = drop_tail_hallucination(cues)
         issues = check_cues(cues, max(args.max_width, args.cjk_width) * args.lines, args.max_dur) + dnotes + notes + tnotes + snotes + jnotes
 
-    ai, doubts, looked = None, [], False
+    ai, doubts, looked, again = None, [], False, None
+    import poe_confirm                                   # 它也要用這個檔案的函式，所以用到才載入
     if args.ai_proof or args.ai_claude:                  # AI 校對：抓詞庫沒抓到的錯字
         hints = hints_by_cue(flags, cues, 0.0 if ext in (".srt", ".sbv", ".vtt") else args.offset)
         try:
@@ -1489,8 +1490,9 @@ def main(argv=None):
                         u = words_to_units(more)
                         to_traditional(u, conv)
                         u = apply_phonetic(apply_keywords(apply_auto(u, vocab, []), matcher, [], []), pidx, [])
-                        again = build_cues(units_to_chars(u), args.max_width, args.max_dur, args.gap, args.lines, args.cjk_width, offset=args.offset)
-                        heard = poe_second.compare(cues, drop_kana(again)[0])
+                        again = drop_kana(build_cues(units_to_chars(u), args.max_width, args.max_dur, args.gap, args.lines, args.cjk_width,
+                                                     offset=args.offset))[0]
+                        heard = poe_second.compare(cues, again)
                         print(f"兩次聽到不一樣的有 {len(heard)} 句，一起給 Claude 參考", flush=True)
                     except Exception as e:                  # noqa: BLE001
                         print(f"提醒：沒辦法再聽一次（{e}），直接校對。")
@@ -1503,6 +1505,11 @@ def main(argv=None):
                 ai = poe_proof.proofread(cues, args.vocab, script, args.ai_provider or None, **know)
             if ai[2]:                                       # 修完再看一次，把還是怪怪的句子挑出來問
                 more, done = poe_proof.find_doubts(cues, args.vocab, args.ai_provider or None, **know)
+                if again:                                   # 兩次都聽到一樣、又猜不出別的寫法：實測 47 題只有 1 題真的聽錯字
+                    differ, n = poe_second.compare(cues, again), len(more)
+                    more = [x for x in more if x[0] in differ or poe_confirm.has_other(cues[x[0]]["text"], x[1])]
+                    if len(more) < n:
+                        print(f"有 {n - len(more)} 句兩次聽到的一樣，也沒有別的寫法，不用再問")
                 asked = {i for i, _, _ in more}
                 doubts, looked = more + [x for x in doubts if x[0] not in asked], looked or done
                 print(f"AI 挑出 {len(doubts)} 句可能還有錯，列進逐項確認")
@@ -1519,7 +1526,6 @@ def main(argv=None):
                              "AI 校對": "有" if ai and ai[2] else "沒有",
                              "字幕": str((out / f"{stem} 字幕.srt").resolve())})      # 之後自動學習要找你改好的那一份
     write_review(out / f"{stem} 字幕.review.txt", auto_log, flags, issues, stem, ai)
-    import poe_confirm                                   # 它也要用這個檔案的函式，所以用到才載入
     open_flags = [x for x in flags if x[1] not in _HINT_KINDS] if ai and ai[2] else flags      # AI 看過的提示不用再問
     if ext not in (".srt", ".sbv", ".vtt"):              # 提示的時間是原音的，字幕有整體延後
         open_flags = [(t + args.offset, k, m) for t, k, m in open_flags]

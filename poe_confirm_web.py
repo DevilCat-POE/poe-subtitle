@@ -70,6 +70,7 @@ function build(it,n){
  c.st=el("span",{className:"st"});
  c.ops=it.options.filter(o=>o.text).map(o=>{const b=el("button",{onclick:()=>c.set(o.text)},diff(it.text,o.text),el("small",{textContent:o.text===it.text?"原句":o.note}));b.o=o;return b});
  c.all=it.options.filter(o=>o.others).map(o=>{const b=el("button",{textContent:`其他 ${o.others} 句的「${o.word[0]}」也改成「${o.word[1]}」`,onclick:()=>{b.used=true;pick(o.text,{all:true},r=>`✓ 已存進 SRT，改了 ${r.changed} 句`)}});b.o=o;return b});
+ c.same=el("button",{onclick:()=>pick(I().now,{same:true},r=>`✓ 已存進 SRT，改了 ${r.changed} 句`)});
  const join=(side,on)=>{const t=tidy(c.box.value)||I().now;c.box.was=t;pick(t,{[side]:on},()=>on?"✓ 接好了，已存進 SRT":"✓ 拆開了，已存進 SRT")};   // 打到一半的字也一起接
  c.jp=el("button",{onclick:()=>join("prev",!I().prev)});c.jn=el("button",{onclick:()=>join("next",!I().next)});
  c.del=el("button",{onclick:()=>{if(I().now===null)c.set(it.text);else{c.box.value=c.box.was="";pick("")}}});
@@ -77,12 +78,13 @@ function build(it,n){
  const top=el("div",{className:"top"},el("b",{textContent:`${n+1}.　${clock(it.start)}`}),el("span",{className:"why",textContent:it.why.join("；")}));
  if(D.media)top.append(el("button",{textContent:"▶ 聽原音",onclick:()=>play(n)}));top.append(c.st);
  c.e=el("div",{className:"it"},top,c.pre.row,el("div",{className:"main"},c.box,el("button",{className:"next",textContent:"下一題 ↵",onclick:()=>c.ok()})),c.post.row,
-  el("div",{className:"row",hidden:c.ops.length<2},el("span",{textContent:"換成"}),...c.ops,...c.all),el("div",{className:"row act"},c.jp,c.jn,c.del),c.line);
+  el("div",{className:"row",hidden:c.ops.length<2},el("span",{textContent:"換成"}),...c.ops,...c.all),el("div",{className:"row act"},c.same,c.jp,c.jn,c.del),c.line);
  for(const t of["focusin","click"])c.e.addEventListener(t,()=>mark(n),true);return c}   // 先標記再做按鈕的事，按「下一題」才不會又標回來
 function refresh(){D.items.forEach((it,n)=>{const c=C[n],gone=it.now===null;c.e.classList.toggle("done",it.done);c.st.textContent=gone?"已刪掉":it.done?"✓ 已確認":"";
   c.box.put(it.now??"");c.box.placeholder=gone?"這句已經刪掉，打字就會加回來":"空白不會存；要刪掉請按「刪掉這句」";
   for(const[b,t]of[[c.pre,it.before],[c.post,it.after]]){b.row.hidden=t===null;b.put(t??"")}
   c.ops.forEach(b=>b.setAttribute("aria-pressed",b.o.text===it.now));c.all.forEach(b=>b.hidden=b.used||b.o.text!==it.now);
+  c.same.hidden=!it.same||c.all.some(b=>!b.hidden);if(it.same)c.same.textContent=`還有 ${it.same[2]} 句也是「${it.same[0]}」，一起改成「${it.same[1]}」`;
   c.jp.hidden=gone||it.before===null;c.jn.hidden=gone||it.after===null;c.jp.textContent=it.prev?"✓ 已接回上一句（按一下拆開）":"↑ 接回上一句";c.jn.textContent=it.next?"✓ 已接到下一句（按一下拆開）":"↓ 接到下一句";c.jp.setAttribute("aria-pressed",it.prev);c.jn.setAttribute("aria-pressed",it.next);
   c.del.textContent=gone?"救回這句":"刪掉這句";c.line.hidden=!it.line;c.line.textContent="接好的句子："+it.line});count()}
 function count(){const L=D.items.filter(i=>!i.done).length;$("left").textContent=!D.items.length?"沒有需要確認的地方":L?`還有 ${L} 題，共 ${D.items.length} 題`:`${D.items.length} 題都確認完了，可以關掉視窗`}
@@ -103,7 +105,9 @@ def view(srt, media, data=None):
     """清單加上前後句，給畫面用。"""
     data = data or C.load(srt)
     cues, lines = C.parts(srt, data), ps.parse_srt(srt)
+    done = {it["start"] for it in data["items"] if it["done"]}
     for it in data["items"]:
+        it["same"] = C.same_word(cues, it, done) if it["done"] and it["now"] != it["text"] else None
         for k, c in (("before", next((c for c in reversed(cues) if c["start"] < it["start"] - .002), None)),
                      ("after", next((c for c in cues if c["start"] > it["start"] + .002), None))):
             it[k], it[k + "_at"] = (c["text"], c["start"]) if c else (None, None)

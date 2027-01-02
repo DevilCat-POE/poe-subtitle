@@ -43,7 +43,7 @@ class CompareTest(unittest.TestCase):
 
 
 class FlowTest(unittest.TestCase):
-    def go(self, second, model=True, source="片.mp4", extra=()):
+    def go(self, second, model=True, source="片.mp4", extra=(), doubts=()):
         """跑完整流程，回傳 (給 Claude 的字幕提示, 用過的辨識設定, 畫面訊息)。"""
         used, prompts = [], []
 
@@ -69,7 +69,7 @@ class FlowTest(unittest.TestCase):
             with mock.patch.object(ps, "transcribe", fake), mock.patch.object(ps.poe_archive, "archive"), \
                     mock.patch.object(poe_second, "MODEL", t / "模型"), mock.patch.object(poe_claude, "review", review), \
                     mock.patch.object(poe_claude, "find_exe", lambda: "claude"), \
-                    mock.patch.object(ps.poe_proof, "find_doubts", lambda *a, **k: ([], True)):
+                    mock.patch.object(ps.poe_proof, "find_doubts", lambda *a, **k: (list(doubts), True)):
                 ps.main([str(t / source), "--vocab", str(t / "詞庫.csv"), "--out-dir", str(t), "--flat", "--no-learn", "--ai-claude",
                          *(x.replace("@", str(t)) for x in extra)])
                 self.assertTrue((t / "片 字幕.srt").exists())
@@ -91,6 +91,13 @@ class FlowTest(unittest.TestCase):
         prompt, used, _ = self.go("單手劍什麼埋藏之刃", source="片 原文.json", extra=["--audio", "@/片.mp4"])
         self.assertIn("〔另一次聽到：單手劍什麼埋藏之刃〕", prompt)
         self.assertEqual(len(used), 1)
+
+    def test_same_hearing_without_other_wording_is_not_asked(self):
+        d = [(0, [], "怪怪的")]
+        self.assertIn("待確認 0 項", self.go("單手劍什麼賣糖之刃", doubts=d)[2])
+        self.assertIn("待確認 1 項", self.go("單手劍什麼賣糖之刃", doubts=[(0, ["單手劍什麼埋藏之刃"], "")])[2])
+        self.assertIn("待確認 1 項", self.go("單手劍什麼埋藏之刃", doubts=d)[2])     # 兩次聽到不一樣的照問
+        self.assertIn("待確認 1 項", self.go("", model=False, doubts=d)[2])           # 沒有再聽一次就照舊
 
 
 if __name__ == "__main__":

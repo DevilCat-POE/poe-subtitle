@@ -1,6 +1,6 @@
 {
-  "version": "0.1.84",
-  "notes": "用 Claude 校對時，可以換另一個模型再聽一次，兩邊不一樣的地方給 Claude 判斷。",
+  "version": "0.1.85",
+  "notes": "逐項確認少問一些白問的句子；改好一個字，其他句同樣的錯可以一次改完。",
   "obsolete": [
     "SubtitleAI_Studio.exe",
     "啟動字幕工具.bat",

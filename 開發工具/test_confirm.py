@@ -85,6 +85,23 @@ class ConfirmTest(unittest.TestCase):
         self.assertEqual(self.texts()[1], "這個侍從很強")
         self.assertEqual(d["changed"], 2)
 
+    def test_same_word_can_be_fixed_everywhere(self):
+        import poe_confirm_web as web
+        cs = [{"start": i * 2.0, "end": i * 2.0 + 1.9, "text": t} for i, t in
+              enumerate(["所有人都在用灰字", "灰字105D", "侍從全部都用灰字", "之前很強", "之前不強", "這張灰字卡"])]
+        ps.write_srt(cs, self.srt)
+        pc.save(self.srt, pc.build(cs, [], [], doubts=[(0, [], ""), (3, [], ""), (5, [], "")]))
+        d = pc.apply(self.srt, [{"id": 3, "text": "這張灰字卡"}, {"id": 2, "text": "今天很強"}, {"id": 1, "text": "所有人都在用灰製"}])
+        self.assertEqual([it["same"] for it in web.view(self.srt, None, d)["items"]], [("灰字", "灰製", 2), None, None])   # 日常用語不提
+        d = pc.apply(self.srt, [{"id": 1, "text": "所有人都在用灰製", "same": True}])
+        self.assertEqual(self.texts(), ["所有人都在用灰製", "灰製105D", "侍從全部都用灰製", "今天很強", "之前不強", "這張灰字卡"])  # 確認過的不動
+        self.assertIsNone(web.view(self.srt, None, d)["items"][0]["same"])
+
+    def test_has_other(self):
+        self.assertFalse(pc.has_other("我力量怎麼那麼低", ["我力量，怎麼那麼低"]))
+        self.assertTrue(pc.has_other("借了三嗓", ["借了三趴"]))
+        self.assertTrue(pc.has_other("提升28移動速度", []))
+
     def test_delete_and_restore(self):
         pc.apply(self.srt, [{"id": 3, "text": ""}])
         self.assertEqual(self.texts(), LINES[:3] + LINES[4:])
