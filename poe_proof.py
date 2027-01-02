@@ -26,6 +26,7 @@ except Exception:                      # noqa: BLE001  沒有讀音比對就少�
 BATCH = 45
 CTX = 6
 WORKERS = 4
+PAST = 250                             # 以前改過的錯字最多附幾組（新的優先）
 
 SYSTEM = """你是《流亡黯道》（Path of Exile 1／2）繁體中文遊戲影片字幕的校對員。字幕來自台灣實況主「惡魔貓」的口說，由語音辨識產生，已經套過一輪詞庫修正，但還有辨識錯字。
 
@@ -35,6 +36,8 @@ SYSTEM = """你是《流亡黯道》（Path of Exile 1／2）繁體中文遊戲�
 - 有「講稿」時：講稿是他預先寫好的內容，可用來判斷聽錯的字；但他實際多講或少講的字以字幕為準，不要把講稿的句子搬進來。
 - 有「影片名稱」和「本片名詞」時：這支影片大多圍繞這些東西在講，讀音接近的怪詞優先往這些名詞想（名稱本身也可能有同音錯字，例：「是從」其實是「侍從」）。
 - 句子後面的〔可能聽錯：甲→乙〕是程式依讀音找到的線索，大約一半是錯的：文意通才改，原句本來就通順就不要動。
+- 句子後面的〔他以前改過：甲→乙〕是他自己在別的影片改過的字，通常這裡也要改，文意不通才不改。
+- 有「他以前在別的影片改過的錯字」時：同一個詞的其他聽錯寫法也照著修（例：改過「冰蓬→冰噴」，看到「兵噴」「冰捧」也是它）。
 - 句子後面的〔辨識沒把握〕代表這句錯的機率較高，多看一眼；不代表一定有錯。
 - 常見的聽錯規律（看文意判斷）：數字後面的「低／滴／第」是 D（神聖石的單位，例：3滴→3D）；數字後面的「趴／帕／啪」是 %；講裝備時的「池／石／慈／次」常是「詞」（條石→條詞、滿慈→滿詞）；「界」常是「戒」；「暴力加成」是「暴擊加成」；「四重／四種」在講召喚時是「侍從」。
 - 有「本片已修正的錯字」時：其他句子裡同一個詞的其他聽錯寫法也要修。
@@ -185,8 +188,10 @@ class SoundIndex:
         return out
 
 
-def _mark(hints, unsure):
+def _mark(hints, unsure, past=()):
     out = ""
+    if past:
+        out += "〔他以前改過：" + "、".join(f"{a}→{b}" for a, b in past[:3]) + "〕"
     if hints:
         out += "〔可能聽錯：" + "、".join(f"{a}→{b}" for a, b in hints) + "〕"
     if unsure:
@@ -327,10 +332,11 @@ def _sound_fix(old, new, terms, sounds):
 
 
 def proofread(cues, vocab, script_lines=None, provider=None, progress=print, call_fn=None,
-              title="", topics=(), hints=None, low_conf=0.0, passes=2):
+              title="", topics=(), hints=None, low_conf=0.0, passes=2, past=()):
     """cues: [{"start","end","text"}]（就地修改）。回傳 (套用清單, 建議清單, 是否每一批都看完)，
     清單裡都是 (時間, 原句, 新句, 原因)。
-    title 影片名稱、topics 本片名詞、hints {第幾句(0 起): [(聽到的, 可能是)]}、low_conf 低於這個信心就提醒 AI 多看一眼。"""
+    title 影片名稱、topics 本片名詞、hints {第幾句(0 起): [(聽到的, 可能是)]}、low_conf 低於這個信心就提醒 AI 多看一眼、
+    past [(聽錯的, 正確的)] 使用者以前改過的錯字。"""
     p, key, model = T.pick_provider(provider)
     if not key and call_fn is None:
         progress("提醒：沒有設定 AI 金鑰，略過 AI 校對（在工具下方「AI 金鑰」設定，跟翻譯共用）。")
@@ -359,8 +365,8 @@ def proofread(cues, vocab, script_lines=None, provider=None, progress=print, cal
             flat = _norm(t)
             hs = [h for h in hints.get(i - 1, []) if h[0].lower() in flat.lower()]
             hs += [h for h in sounds.find(flat, topics) if h not in hs]
-            marks[i] = _mark(hs[:4], cues[i - 1].get("conf", 1.0) < low_conf)
-        prompt = build_prompt(items, before, after, terms.pick(text, 120), script, terms.core, title, topics, marks, fixed)
+            marks[i] = _mark(hs[:4], cues[i - 1].get("conf", 1.0) < low_conf, [x for x in past if x[0] in flat])
+        prompt = build_prompt(items, before, after, terms.pick(text, 120), script, terms.core, title, topics, marks, fixed, past[:PAST])
         for attempt in range(3):
             try:
                 return parse(fn(prompt))
@@ -466,15 +472,12 @@ def find_doubts(cues, vocab, provider=None, progress=print, call_fn=None, title=
         marks = {}
         for i in b:
             flat = _norm(cues[i]["text"])
-            old = [(x, y) for x, y in past if x in flat]
             marks[i + 1] = _mark([h for h in hints.get(i, []) if h[0].lower() in flat.lower()][:4],
-                                 cues[i].get("conf", 1.0) < low_conf)
-            if old:
-                marks[i + 1] = (marks[i + 1] or "\t") + "〔他以前改過：" + "、".join(f"{x}→{y}" for x, y in old[:3]) + "〕"
+                                 cues[i].get("conf", 1.0) < low_conf, [x for x in past if x[0] in flat])
         prompt = build_prompt([(i + 1, cues[i]["text"]) for i in b],
                               [cues[i]["text"] for i in range(max(0, b[0] - CTX), b[0])],
                               [cues[i]["text"] for i in range(b[-1] + 1, min(len(cues), b[-1] + 1 + CTX))],
-                              terms.pick(text, 120), "", terms.core, title, topics, marks, fixed)
+                              terms.pick(text, 120), "", terms.core, title, topics, marks, fixed, past[:PAST])
         for _ in range(3):
             try:
                 r = parse_asks(fn(prompt))
