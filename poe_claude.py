@@ -34,6 +34,9 @@ fix 只列有改的句子；有九成把握 sure 為 true，比較像猜的為 f
 - 只修聽錯的字（同音、近音、遊戲名詞、英文或縮寫、簡體殘留）。不改寫、不潤飾、不換同義詞、不加標點、不動空格、不合併或拆開句子。
 - 口語贅字（對、呃、然後、就是）真的有講，保留。口語簡稱不要補成全名。暱稱是對的：冰噴、十字弩、點傷、開荒、拓荒、刷圖、打王。
 - 句尾〔可能聽錯〕是程式給的線索，約一半是錯的；〔他以前改過〕是他自己改過的字，通常這裡也要改，文意不通才不改。〔…〕都不是字幕內容，不要寫進 zh。
+- 句尾〔另一次聽到：…〕是另一個辨識模型聽同一段聲音的結果（沒有空格）。它整體沒有比較準，但兩邊不一樣就表示這裡容易聽錯：
+  逐字比較，哪邊放進前後文比較通就用哪邊，也可以兩邊合起來推出真正的發音（例：這邊「賣糖之刃」、另一次「埋藏之刃」→埋藏之刃）。
+  數字、多字、少字不一樣時特別注意。兩邊都通、分不出來的放 doubt，把兩種都列進 options。只差語氣詞或是另一次明顯亂聽的就不用管。
 - 有「講稿」時只拿來判斷聽錯的字，不要把講稿的句子搬進來。
 - 術語清單是正確寫法，讀音接近且文意通才採用。數字後的「低／滴／第」常是 D（神聖石），「趴／帕」常是 %，講裝備時「池／石／慈／次」常是「詞」。
 - 原本通順的句子不要動。
@@ -109,9 +112,9 @@ def parse(text):
     return fix, doubt
 
 
-def review(cues, vocab, script_lines=None, title="", topics=(), hints=None, low_conf=0.0, past=(), progress=print, ask_fn=ask):
+def review(cues, vocab, script_lines=None, title="", topics=(), hints=None, low_conf=0.0, past=(), progress=print, ask_fn=ask, heard=None):
     """cues 就地修改。成功回傳 (套用清單, 建議清單, 可疑句子)，格式和 poe_proof 相同；失敗回傳 None，cues 不變。"""
-    t0, hints = time.time(), hints or {}
+    t0, hints, heard = time.time(), hints or {}, heard or {}
     terms = F.Terms(vocab)
     sounds = F.SoundIndex(terms.core | {t for t, pri in terms.terms.items() if pri >= 2} | set(topics))
     idx = [i for i, c in enumerate(cues) if c["text"].strip()]
@@ -131,7 +134,8 @@ def review(cues, vocab, script_lines=None, title="", topics=(), hints=None, low_
                 hs = [h for h in hints.get(i, []) if h[0].lower() in flat.lower()]
                 hs += [h for h in sounds.find(flat, topics) if h not in hs]
                 rows.append(f"{i + 1}\t{cues[i]['text']}"
-                            + F._mark(hs[:4], cues[i].get("conf", 1.0) < low_conf, [x for x in past if x[0] in flat]))
+                            + F._mark(hs[:4], cues[i].get("conf", 1.0) < low_conf, [x for x in past if x[0] in flat])
+                            + (f"〔另一次聽到：{heard[i]}〕" if i in heard else ""))
             head = [("影片名稱", title), ("本片名詞", "、".join(topics)), ("惡魔貓常用的遊戲用語", "、".join(sorted(terms.core))),
                     ("讀音或字形接近的遊戲術語", "、".join(near)),
                     ("他以前在別的影片改過的錯字（看文意，不是每次都要改）", "、".join(f"{a}→{b}" for a, b in past[:F.PAST])),
